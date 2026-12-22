@@ -48,9 +48,9 @@ if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8")
     sys.stderr.reconfigure(encoding="utf-8")
 
-from normalize import (REPOS, comc_run_summaries, latest_comc_outputs,
+from normalize import (COMC_ERAS, REPOS, comc_run_summaries, latest_comc_outputs,
                        read_comc, read_ct, read_liga, read_myp)
-from delivery import (MIN_MARGEM_VENDA_PCT_DEFAULT, SourceStatus,
+from delivery import (MIN_MARGEM_VENDA_PCT_DEFAULT, SourceStatus, bucket_for,
                       build_cross_source_markdown, build_markdown,
                       filter_deals, write_xlsx)
 from cross_source import group_cross_source
@@ -113,13 +113,20 @@ ORIGIN_CUTS = {
 
 
 def source_timeout(source: str, scope: object, override: int | None = None) -> int:
-    """Give larger MYP groups time to finish while preserving explicit limits."""
+    """Give larger set groups time to finish while preserving explicit limits."""
     if override is not None:
         return override
     budget = TIMEOUTS[source]["full" if is_full(scope) else "quick"]
-    if source == "myp" and not is_full(scope):
-        editions, _ = to_myp_editions(scope)
-        budget = max(budget, len(editions) * 30 * 60)
+    if is_full(scope):
+        return budget
+    if source == "myp":
+        budget = max(budget, len(to_myp_editions(scope)[0]) * 30 * 60)
+    elif source == "ct":
+        # O CT dá até 8 min a cada set e só grava o XLSX no fim: um limite menor que a soma
+        # mata o processo e perde TODAS as ofertas já lidas (14 sets não cabem em 45 min).
+        budget = max(budget, (len(to_ct_sets(scope)[0]) * 8 + 15) * 60)
+    elif source == "comc":
+        budget = max(budget, sum(len(n) for _, n in to_comc(scope)[0]) * 5 * 60)
     return budget
 
 
@@ -321,7 +328,9 @@ def scan_ct(scope: object, stamp: str, timeout_s: int, provider: str = "tcgcsv")
         cmd += ["--sets", *ct_sets]
         note = _skip_note(skipped, "CT não cobre")
     # THRESHOLD EM FRAÇÃO (0.30 = 30%) — convenção do CT, não mudar!
-    cmd += ["--threshold", "0.30", "--chase-only", "--validate-top", "30",
+    # Sem --validate-top: o CT confere o preço de checkout de TODAS as candidatas (padrão
+    # dele desde o Lote 3). Com o teto de 30, da 31ª em diante nenhuma saía como limpa.
+    cmd += ["--threshold", "0.30", "--chase-only",
             "--max-consecutive-misses", "40", "--output", str(out),
             "--provider", provider, "--no-cache", "--state-dir", str(OUT_DIR / "state" / stamp / "ct")]
     t0 = time.time()
@@ -354,28 +363,64 @@ def scan_myp(scope: object, stamp: str, timeout_s: int, provider: str = "auto",
         note = _skip_note(skipped, "MYP não cobre")
     status, detail, dur = _run_step("myp", cmd, repo, timeout_s,
                                     LOG_DIR / f"myp_{stamp}.log")
+    if status == "parcial" and not out.exists():  # exit 2 sem XLSX (ex.: --editions não casou)
+        status, detail = "falhou", f"{detail}; sem saída deste run"
     sidecar = Path(str(out) + ".status.json")
-    if status == "parcial" and sidecar.exists():
+    if status in ("ok", "parcial") and sidecar.exists():
+        # O MYP também sai 0 com ressalvas (edição não achada, preço TCG que não carregou):
+        # o sidecar é o único lugar que diz isso, e "ok" seria falso.
         try:
-            detail += "; " + str(json.loads(sidecar.read_text(encoding="utf-8")).get("reason", ""))
-        except (OSError, ValueError):
-            pass
+            reason = str(json.loads(sidecar.read_text(encoding="utf-8")).get("reason", ""))
+        except (OSError, ValueError, AttributeError):
+            reason = "status da coleta ilegível"
+        status, detail = "parcial", "; ".join(filter(None, [detail, reason]))
     if note:
         detail = f"{detail}; {note}" if detail else note
     return status, detail, dur, (out if out.exists() else None)
 
 
-def _comc_cmd(era: str, abbrevs: list[str] | None) -> list[str]:
+def _comc_cmd(era: str, abbrevs: list[str] | None, max_run_s: int = 0) -> list[str]:
     # `scan` é o único subcomando de varredura do CLI do COMC (não existe `targeted`,
     # --fetch-mode nem --no-sheets); --restart é aceita e ignorada. Ver test_comc_command.
     cmd = [str(VENV_PY["comc"]), "-m", "comc_scanner", "scan",
-           "--era", era, "--restart", "--chase-only"]
+           "--era", era, "--restart", "--chase-only",
+           # Só carta solta NM: o padrão do COMC hoje é NM+LP+EX-NM e mais slabs.
+           "--raw-only", "--conditions", "NM"]
     if abbrevs:  # allowlist do COMC: nomes/abrevs separados por vírgula
         cmd += ["--sets", ",".join(abbrevs)]
     # corte de origem EXPLÍCITO (inteiro, sobre a venda): a env MIN_DISCOUNT_PERCENT do
     # COMC não pode apertá-lo sem o integrado saber. Piso $10 = default do COMC.
     cmd += ["--min-discount", str(COMC_MIN_DISCOUNT_PERCENT)]
+    # O COMC só grava ao terminar (ou a cada hora). Parar sozinho um pouco antes do nosso
+    # limite, gravando a cada 5 min, preserva o que já leu; morto pelo timeout, perdia tudo.
+    if max_run_s:
+        cmd += ["--interval", "300", "--max-run-seconds", str(max_run_s)]
     return cmd
+
+
+# Chaves do funil do COMC (results/*_latest.json) que significam "não vi tudo".
+COMC_GAPS = {
+    "reference_errors": "fonte de preço fora do ar",
+    "comc_aborted": "run abortado",
+    "run_stopped_early": "parou no tempo máximo",
+    "comc_errors": "set(s) bloqueado(s) ou que não carregaram",
+    "comc_partial_sets": "set(s) lido(s) pela metade",
+    "sets_wrong_path": "set(s) com caminho errado no catálogo, não varridos",
+    "sets_without_reference": "set(s) sem nenhuma fonte de preço",
+}
+
+
+def _comc_gaps(summary: dict, scoped: bool) -> list[str]:
+    """O que o COMC diz não ter visto. Ele sai com código 0 mesmo com set bloqueado ou
+    pulado; sem ler isto, "não achei" e "não olhei" ficariam iguais no resumo."""
+    funnel = summary.get("funnel") if isinstance(summary.get("funnel"), dict) else {}
+    gaps = [f"{text} ({funnel[k]})" for k, text in COMC_GAPS.items() if funnel.get(k)]
+    coverage = summary.get("coverage") if isinstance(summary.get("coverage"), dict) else {}
+    missing = [n for era in coverage.values() if isinstance(era, dict)
+               for n in era.get("without_validated_path") or []]
+    if missing and scoped:   # em full a lista é o catálogo inteiro sem caminho: não é falha
+        gaps.append("sem caminho validado na COMC: " + ", ".join(map(str, missing)))
+    return gaps
 
 
 def _comc_cli_rejected(log_path: Path) -> bool:
@@ -404,11 +449,11 @@ def scan_comc(scope: object, stamp: str, timeout_s: int) -> tuple[str, str, floa
     repo = REPOS["comc"]
     # O COMC scaneia por ERA mas aceita allowlist --sets DENTRO da era. Em modo
     # escopo, varremos só as eras necessárias filtrando pelos abbrevs pedidos
-    # (mais coerente E mais rápido que varrer a era inteira). Em full, recent+
-    # vintage sem allowlist (comportamento histórico).
+    # (mais coerente E mais rápido que varrer a era inteira). Em full, as três eras
+    # sem allowlist ("middle", 2004-2019, ficava de fora sem aviso).
     skipped: list[str] = []
     if is_full(scope):
-        era_groups: list[tuple[str, list[str] | None]] = [("recent", None), ("vintage", None)]
+        era_groups: list[tuple[str, list[str] | None]] = [(e, None) for e in COMC_ERAS]
     else:
         groups, skipped = to_comc(scope)
         if not groups:  # escopo só tem sets que o COMC não cobre (ex.: só ME)
@@ -419,22 +464,32 @@ def scan_comc(scope: object, stamp: str, timeout_s: int) -> tuple[str, str, floa
     print("[comc] ATENÇÃO: o COMC é HEADFUL — vai abrir uma janela do Chrome "
           "de verdade (necessário pro Cloudflare). Não feche a janela.")
     t_start = time.time()  # p/ não confundir CSV deste run com sobra de run antigo
-    overall, details, total_dur = "ok", [], 0.0
+    results, details, total_dur = [], [], 0.0   # results: status por era
     uncovered: list[str] = []
+    max_run_s = max(60, int(timeout_s * 0.9)) if timeout_s > 120 else 0
     for era, abbrevs in era_groups:
-        cmd = _comc_cmd(era, abbrevs)
+        cmd = _comc_cmd(era, abbrevs, max_run_s)
+        era_start = time.time()
         status, detail, dur = _run_step(f"comc-{era}", cmd, repo, timeout_s,
                                         LOG_DIR / f"comc_{era}_{stamp}.log")
         total_dur += dur
         if status == "ok" and _comc_no_coverage(LOG_DIR / f"comc_{era}_{stamp}.log"):
             uncovered.append(era)
+            results.append(status)
             details.append(f"{era}: COMC não cobre os sets pedidos: "
                            f"{', '.join(abbrevs) if abbrevs else 'era inteira'}")
+            continue
+        if status != "ok" and _comc_cli_rejected(LOG_DIR / f"comc_{era}_{stamp}.log"):
+            status, detail = "falhou", "falha operacional: comando COMC indisponível (CLI recusou a linha de comando)"
+        sidecar = _fresh(repo / "results" / f"comc_deals_{era}_latest.json", era_start)
+        gaps = _comc_gaps(comc_run_summaries(repo).get(era, {}), abbrevs is not None) if sidecar else []
+        if max_run_s and dur >= max_run_s and not any(COMC_GAPS["run_stopped_early"] in g for g in gaps):
+            gaps.append(COMC_GAPS["run_stopped_early"])   # versão do COMC que para calada
+        if status == "ok" and gaps:
+            status = "parcial"
         if status != "ok":
-            overall = status
-            if _comc_cli_rejected(LOG_DIR / f"comc_{era}_{stamp}.log"):
-                overall, detail = "falhou", "falha operacional: comando COMC indisponível (CLI recusou a linha de comando)"
-            details.append(f"{era}: {detail}")
+            details.append(f"{era}: " + "; ".join(filter(None, [detail, *gaps])))
+        results.append(status)
     note = _skip_note(skipped, "COMC não cobre")
     if note:
         details.append(note)
@@ -442,6 +497,9 @@ def scan_comc(scope: object, stamp: str, timeout_s: int) -> tuple[str, str, floa
     # devolvemos os das eras VARRIDAS neste run E escritos AGORA (mtime>=t_start)
     # — senão um vintage_latest.csv de um run --full anterior vazaria deals fora
     # do escopo (ex.: WotC vintage numa run --sets PRE,SSP que só varreu recent).
+    bad = [s for s in results if s != "ok"]
+    # Uma era que falhou não apaga as que deram certo: vira parcial, com o motivo.
+    overall = "ok" if not bad else bad[0] if len(set(results)) == 1 else "parcial"
     scanned_eras = {era for era, _ in era_groups}
     outs = [p for p in latest_comc_outputs(repo)
             if any(f"comc_deals_{e}_latest" in p.name for e in scanned_eras)
@@ -469,7 +527,7 @@ def collect_liga(scope: object, stamp: str) -> tuple[str, str]:
         return "pulado (coleta)", "--collect-liga não se aplica a full (coleta ao vivo do catálogo inteiro é inviável)"
     liga_codes, _ = to_liga_codes(scope)
     if not liga_codes:
-        return "pulado (coleta)", "nenhum set do escopo existe na Liga (ex.: era ME)"
+        return "pulado (escopo)", "nenhum set do escopo existe na Liga (ex.: era ME)"
     cmd = [str(VENV_PY["liga"]), str(repo / "src" / "collect_liga_live.py"),
            "--sets", *liga_codes, "--no-report"]
     print("[liga-collect] ATENÇÃO: coleta ao vivo HEADFUL — abre janela do Chrome "
@@ -478,13 +536,27 @@ def collect_liga(scope: object, stamp: str) -> tuple[str, str]:
                                      LOG_DIR / f"liga_collect_{stamp}.log")
     if status == "timeout":
         return "timeout (coleta)", f"coleta da Liga excedeu {LIGA_COLLECT_TIMEOUT//60} min"
+    if status == "parcial":   # exit 2 do coletor = bloqueado/página mudou: nenhum CSV novo
+        return "falhou (coleta)", detail
     if status != "ok":
         return f"{status} (coleta)", detail
     return "ok (coleta)", f"coletou {', '.join(liga_codes)}"
 
 
-def scan_liga(scope: object, stamp: str, timeout_s: int,
-              collect: bool = False) -> tuple[str, str, float, Path | None]:
+def _liga_csv_notes(csv_path: Path) -> str:
+    """Ressalvas da coleta (cartas não lidas, preço ilegível) que o coletor da Liga grava
+    em `<csv>.status.json`. '' = sem ressalva, ou versão que ainda não grava o arquivo."""
+    side = Path(str(csv_path) + ".status.json")
+    if not side.exists() or side.stat().st_mtime < csv_path.stat().st_mtime - 1:
+        return ""
+    try:
+        return " ".join(str(n) for n in json.loads(side.read_text(encoding="utf-8")).get("notes") or [])
+    except (OSError, ValueError, AttributeError, TypeError):
+        return "status da coleta da Liga ilegível"
+
+
+def scan_liga(scope: object, stamp: str, timeout_s: int, collect: bool = False,
+              fx: float = 0.0) -> tuple[str, str, float, Path | None]:
     """Liga roda a partir do data/liga_offers.csv do repo da Liga.
 
     Dois modos:
@@ -518,13 +590,20 @@ def scan_liga(scope: object, stamp: str, timeout_s: int,
     cmd = [str(VENV_PY["liga"]), str(repo / "src" / "main.py")]
     status, detail, dur = _run_step(
         "liga", cmd, repo, timeout_s, LOG_DIR / f"liga_{stamp}.log",
-        env_extra={"LIGA_OFFERS_SOURCE": "csv", "LIGA_TCG_SOURCE": "pokemontcg"})
+        # Sem LIGA_USD_BRL_RATE a Liga usa R$5,20 FIXO e todas as margens saem erradas:
+        # vai o câmbio desta execução (ou "auto", a cotação do dia que ela mesma busca).
+        env_extra={"LIGA_OFFERS_SOURCE": "csv", "LIGA_TCG_SOURCE": "pokemontcg",
+                   "LIGA_OFFERS_CSV": str(csv_real),
+                   "LIGA_USD_BRL_RATE": f"{fx:.4f}" if fx > 0 else "auto"})
+    unread = _liga_csv_notes(csv_real)
+    if status == "ok" and unread:
+        status, detail = "parcial", "; ".join(filter(None, [unread, detail]))
     for extra in (collect_note, coverage, stale):  # avisos — nunca bloqueiam o run
         if extra:
             detail = f"{extra}; {detail}" if detail else extra
     reports = sorted((repo / "reports").glob("report_*.json"),
                      key=lambda p: p.stat().st_mtime)
-    out = reports[-1] if status == "ok" and reports and reports[-1].stat().st_mtime >= started else None
+    out = reports[-1] if status in ("ok", "parcial") and reports and reports[-1].stat().st_mtime >= started else None
     if out:  # sidecar marcando que ESTE report veio de CSV real (não mock)
         (OUT_DIR / "liga_trusted.json").write_text(
             json.dumps({"report": str(out), "stamp": stamp}), encoding="utf-8")
@@ -644,7 +723,7 @@ def main() -> int:
                 st, det, dur, out = scan_comc(scope, stamp, timeout_s)
             else:
                 st, det, dur, out = scan_liga(scope, stamp, timeout_s,
-                                              collect=args.collect_liga)
+                                              collect=args.collect_liga, fx=fx_global)
         except Exception as exc:  # isolamento: 1 fonte quebrada não derruba o run
             st, det, dur, out = "falhou", f"{type(exc).__name__}: {exc}", None, None
             traceback.print_exc(file=sys.stderr)
@@ -726,15 +805,18 @@ def main() -> int:
                     f"{no_price} linha(s) sem preço de compra/referência — margem não calculada"]))
             for deal in src_deals:
                 # CT parcial (exit 20-23): o motivo por linha já vem de ct_row_to_deal
-                if status_obj.status.startswith("parcial") and src != "ct":
-                    deal.review_reasons.append("coleta parcial — cobertura incompleta")
+                if status_obj.status.startswith(("parcial", "timeout", "falhou")) and src != "ct":
+                    # Nota, não motivo de revisão: o que falta são OUTRAS cartas; o preço
+                    # desta linha foi lido inteiro. O resumo por fonte diz o que faltou.
+                    deal.notas.append("coleta parcial — outras cartas desta fonte podem faltar")
                 if args.skip_scan:
                     deal.review_reasons.append("releitura histórica — preço não renovado")
             if read_ok:
                 new_status, note = assess_coverage(status_obj.status, src_deals)
                 status_obj.status = new_status
                 status_obj.detail = "; ".join(filter(None, [status_obj.detail, note]))
-            kept = filter_deals(src_deals, args.min_margin, args.notorious_only)
+            kept = [d for d in filter_deals(src_deals, args.min_margin, args.notorious_only)
+                    if not bucket_for(d, args.min_margin).startswith("Rejeitados")]
             status_obj.deals_kept = len(kept)
             deals.extend(src_deals)
         except Exception as exc:  # uma fonte quebrada não derruba a entrega

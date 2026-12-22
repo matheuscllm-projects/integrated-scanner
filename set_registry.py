@@ -59,7 +59,7 @@ class SetEntry:
     liga: Optional[str]     # código de set da Liga (== canonical p/ SV), None se ausente
     myp: Optional[str]      # SUBSTRING EXATA do título MYP (testada), None se ausente
     ct: Optional[str]       # código de expansão do CardTrader, None se ausente
-    comc: Optional[tuple[str, str]]  # (era, abbrev) p/ o allowlist do COMC, None se ausente
+    comc: Optional[tuple[str, ...]]  # (era, abbrev/nome, [subset...]) p/ o allowlist do COMC, None se ausente
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -90,22 +90,32 @@ _REGISTRY: list[SetEntry] = [
     # CT /expansions verified 2026-09-06; MYP group 2 substrings.
     SetEntry("BLK", "Black Bolt", "SV", None, "Black Bolt", "blk", None),
     SetEntry("WHT", "White Flare", "SV", None, "White Flare", "wht", None),
-    SetEntry("BRS", "Brilliant Stars", "SWSH", None, "Brilliant Stars", "brs", None),
-    SetEntry("FST", "Fusion Strike", "SWSH", None, "Fusion Strike", "fst", None),
-    SetEntry("EVS", "Evolving Skies", "SWSH", None, "Evolving Skies", "evs", None),
+    SetEntry("BRS", "Brilliant Stars", "SWSH", "BRS", "Brilliant Stars", "brs",
+             (COMC_ERA_RECENT, "Brilliant Stars", "Brilliant Stars Trainer Gallery")),
+    SetEntry("FST", "Fusion Strike", "SWSH", "FST", "Fusion Strike", "fst",
+             (COMC_ERA_RECENT, "Fusion Strike")),
+    SetEntry("EVS", "Evolving Skies", "SWSH", "EVS", "Evolving Skies", "evs",
+             (COMC_ERA_RECENT, "Evolving Skies")),
     # ── Sword & Shield: os 4 sets mais recentes da era SWSH (fecham os "20").
     #   CT: código VERIFICADO via API /expansions (lorg/sit/crz/astr).
-    #   Liga: LOR e STB constam no alias map de normalização; CRZ/ASR ausentes → None.
-    #   COMC: sem slug p/ nenhum em comc_set_slugs.json → comc=None (não cobre).
+    #   Liga: códigos do ED_SETS atual do coletor (2026-12-22). Silver Tempest é "SIT"
+    #   (era "STB", que o coletor recusa: derrubava a coleta do escopo INTEIRO).
+    #   COMC: comc_set_slugs.json tem os SWSH validados desde 2026-09-02. O allowlist é
+    #   por NOME (o código da tcgcsv é "SWSH12", não "SIT"); a Trainer/Galarian Gallery é
+    #   um set à parte lá, por isso entra como subset. BLK/WHT seguem sem caminho na COMC/Liga.
     #   MYP: nome canônico EN (mesmo padrão das entradas SV). Subtítulos ÚNICOS →
     #   substring errada = NO-OP inofensivo (casa 0 edições), NUNCA escaneia set
     #   errado (≠ "Scarlet & Violet" base, que colidiria com todos os SV — por isso
     #   o base NÃO entra). Confirmar os títulos no próximo run MYP sem bloqueio CF
     #   (mypcards.com devolveu 403 neste IP de datacenter após o scan pesado de hoje).
-    SetEntry("LOR", "Lost Origin",          "SWSH", "LOR", "Lost Origin",     "lorg", None),
-    SetEntry("SIT", "Silver Tempest",       "SWSH", "STB", "Silver Tempest",  "sit",  None),
-    SetEntry("CRZ", "Crown Zenith",         "SWSH", None,  "Crown Zenith",    "crz",  None),
-    SetEntry("ASR", "Astral Radiance",      "SWSH", None,  "Astral Radiance", "astr", None),
+    SetEntry("LOR", "Lost Origin",          "SWSH", "LOR", "Lost Origin",     "lorg",
+             (COMC_ERA_RECENT, "Lost Origin", "Lost Origin Trainer Gallery")),
+    SetEntry("SIT", "Silver Tempest",       "SWSH", "SIT", "Silver Tempest",  "sit",
+             (COMC_ERA_RECENT, "Silver Tempest", "Silver Tempest Trainer Gallery")),
+    SetEntry("CRZ", "Crown Zenith",         "SWSH", "CRZ", "Crown Zenith",    "crz",
+             (COMC_ERA_RECENT, "Crown Zenith", "Crown Zenith Galarian Gallery")),
+    SetEntry("ASR", "Astral Radiance",      "SWSH", "ASR", "Astral Radiance", "astr",
+             (COMC_ERA_RECENT, "Astral Radiance", "Astral Radiance Trainer Gallery")),
     # ── Mega Evolution (SÓ MYP — ver docstring; Liga/CT/COMC = None) ───────────
     SetEntry("ASH", "Ascended Heroes",      "ME", None, "Ascended Heroes",  None, None),
     SetEntry("PFO", "Perfect Order",        "ME", None, "Perfect Order",    None, None),
@@ -247,6 +257,6 @@ def to_comc(scope: list[SetEntry]) -> tuple[list[tuple[str, list[str]]], list[st
         if e.comc is None:
             skipped.append(e.canonical)
             continue
-        era, abbrev = e.comc
-        by_era.setdefault(era, []).append(abbrev)
+        era, *names = e.comc
+        by_era.setdefault(era, []).extend(names)
     return list(by_era.items()), skipped

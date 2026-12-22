@@ -207,6 +207,18 @@ def _build_set_lookups():
 _BY_NAME, _BY_CT, _BY_LIGA, _BY_CANON, _BY_COMC, _MYP_SUBS = _build_set_lookups()
 _BY_CT.update({"sv2": "PAL", "sv3": "OBF"})  # historical exports only
 
+# Nome de set do TCGplayer, que é o que o COMC exporta: "SV08: Surging Sparks",
+# "SV: Scarlet & Violet 151", "SWSH12: Silver Tempest Trainer Gallery".
+_TCGP_SET_PREFIX = re.compile(r"^(?:SV|SWSH|ME|SM|XY)\d{0,2}[a-z]?:\s*", re.IGNORECASE)
+_TCGP_GALLERY_SUFFIX = re.compile(r"[:\s]+(?:Trainer|Galarian) Gallery$", re.IGNORECASE)
+
+
+def _tcgplayer_set(raw: str) -> Optional[str]:
+    """Só tira prefixo de código e sufixo de gallery (o número TGxx/GGxx já separa a
+    carta) e exige igualdade exata com o nome do registro: nada de substring."""
+    name = _norm(_TCGP_GALLERY_SUFFIX.sub("", _TCGP_SET_PREFIX.sub("", raw)))
+    return "MEW" if name == "scarlet violet 151" else _BY_NAME.get(name)
+
 
 def canonical_set_of(deal: Deal) -> Optional[str]:
     """String de set de uma fonte → código canônico, ou None se não for seguro.
@@ -251,9 +263,7 @@ def canonical_set_of(deal: Deal) -> Optional[str]:
     if "comc" in fonte:
         if up in _BY_COMC:
             return _BY_COMC[up]
-        # COMC pode emitir slug ("prismatic-evolutions") → já normalizado em rawn
-        if rawn in _BY_NAME:
-            return _BY_NAME[rawn]
+        return _tcgplayer_set(raw)
 
     return None
 

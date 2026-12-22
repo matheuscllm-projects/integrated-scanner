@@ -17,7 +17,7 @@ Cada fonte precisa do seu repositório, dependências e credenciais. Veja
 - Comparação conservadora por set, número, variante, condição e idioma.
 - Status explícito de sucesso, parcial e falha; releitura histórica separada.
 - MYP com intervalo de 3 segundos entre consultas, configurável por `--myp-delay`.
-  O limite de execução cresce com o número de filtros de edição (Grupo 2: 7 horas);
+  O limite de execução cresce com o número de sets (MYP no Grupo 2: 7 horas);
   `--timeout` permite escolher outro limite. Isso não é uma previsão de duração.
 - Margem bruta sobre a venda ((referência − compra) ÷ referência), sem taxas, é a base do corte de 30%; ROI sobre a compra aparece à parte; o scanner não decide compras.
 
