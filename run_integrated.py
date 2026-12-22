@@ -116,7 +116,7 @@ def source_timeout(source: str, scope: object, override: int | None = None) -> i
     """Give larger set groups time to finish while preserving explicit limits."""
     if override is not None:
         return override
-    budget = TIMEOUTS[source]["full" if is_full(scope) else "quick"]
+    budget = LIGA_COLLECT_TIMEOUT if source == "liga-collect" else TIMEOUTS[source]["full" if is_full(scope) else "quick"]
     if is_full(scope):
         return budget
     if source == "myp":
@@ -127,6 +127,8 @@ def source_timeout(source: str, scope: object, override: int | None = None) -> i
         budget = max(budget, (len(to_ct_sets(scope)[0]) * 8 + 15) * 60)
     elif source == "comc":
         budget = max(budget, sum(len(n) for _, n in to_comc(scope)[0]) * 5 * 60)
+    elif source == "liga-collect":   # também só grava o CSV no fim
+        budget = max(budget, len(to_liga_codes(scope)[0]) * 15 * 60)
     return budget
 
 
@@ -407,6 +409,7 @@ COMC_GAPS = {
     "comc_partial_sets": "set(s) lido(s) pela metade",
     "sets_wrong_path": "set(s) com caminho errado no catálogo, não varridos",
     "sets_without_reference": "set(s) sem nenhuma fonte de preço",
+    "listing_errors": "oferta(s) com erro de leitura, puladas",
 }
 
 
@@ -532,10 +535,11 @@ def collect_liga(scope: object, stamp: str) -> tuple[str, str]:
            "--sets", *liga_codes, "--no-report"]
     print("[liga-collect] ATENÇÃO: coleta ao vivo HEADFUL — abre janela do Chrome "
           "(patchright fura o Cloudflare). Não feche a janela.")
-    status, detail, _dur = _run_step("liga-collect", cmd, repo, LIGA_COLLECT_TIMEOUT,
+    limit = source_timeout("liga-collect", scope)
+    status, detail, _dur = _run_step("liga-collect", cmd, repo, limit,
                                      LOG_DIR / f"liga_collect_{stamp}.log")
     if status == "timeout":
-        return "timeout (coleta)", f"coleta da Liga excedeu {LIGA_COLLECT_TIMEOUT//60} min"
+        return "timeout (coleta)", f"coleta da Liga excedeu {limit//60} min"
     if status == "parcial":   # exit 2 do coletor = bloqueado/página mudou: nenhum CSV novo
         return "falhou (coleta)", detail
     if status != "ok":
@@ -690,12 +694,12 @@ def main() -> int:
     if args.skip_scan and args.collect_liga:
         print("[aviso] --collect-liga é IGNORADO em --skip-scan (a fase de scan "
               "não roda; nenhuma coleta é disparada).")
-    # Mostrar o orçamento ampliado do MYP em escopos grandes.
+    # Mostrar o limite ampliado em escopos grandes.
     if not is_full(scope) and not args.skip_scan and not args.timeout \
             and len(scope) > len(resolve_scope("quick")):
-        print(f"[aviso] escopo com {len(scope)} sets: limite MYP "
-              f"{source_timeout('myp', scope)//60} min; as demais fontes mantêm "
-              f"seus limites. Ajuste --timeout <segundos> se necessário.")
+        limits = ", ".join(f"{s.upper()} {source_timeout(s, scope)//60} min" for s in sources)
+        print(f"[aviso] escopo com {len(scope)} sets; limite por fonte: {limits}. "
+              f"Ajuste --timeout <segundos> se necessário.")
 
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f") + "_" + uuid.uuid4().hex[:6]
     OUT_DIR.mkdir(parents=True, exist_ok=True)

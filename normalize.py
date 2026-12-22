@@ -11,8 +11,8 @@ DECISÕES DE DESIGN (documentadas porque as fontes divergem):
    ROI sobre a aquisição = (referência − compra) / compra é uma métrica
    SEPARADA (`roi_pct` / coluna "ROI aquisição %"), exibida à parte e NUNCA
    usada no corte: 30% de margem sobre a venda ≠ 30% de ROI (equivale a
-   42,86% de ROI). Cada scanner usa uma base diferente (MYP e Liga: compra;
-   CardTrader e COMC: venda), por isso recomputamos aqui dos preços brutos.
+   42,86% de ROI). As quatro fontes já cortam sobre a venda, mas em unidades
+   diferentes (fração ou inteiro): aqui recomputamos sempre dos preços brutos.
    Os dois números são sempre DERIVADOS dos preços da linha (propriedades de
    `Deal`), nunca armazenados à parte — não há como divergirem do preço.
    Preço de compra ou referência ausente/zero → None ("sem referência"),
@@ -389,6 +389,26 @@ def _col(row: dict[str, Any], *candidates: str) -> Any:
     return None
 
 
+CT_MAX_REF_AGE_DAYS = 7   # mesmo limite do CT (--max-ref-age-days; provisório, é do dono)
+
+
+def _ct_ref_age_issue(row: dict[str, Any]) -> str:
+    """Mesmo crivo de idade do postprocess do CT ('' = referência em dia). Só vale a data
+    do DADO; "buscado em" é a hora da busca e não diz a idade. Coluna ausente = XLSX antigo."""
+    if "Rótulo Data Ref." not in row:
+        return ""
+    def day(value: Any) -> Optional[datetime]:
+        try:
+            return datetime.strptime(_clean_str(value)[:10], "%Y-%m-%d")
+        except ValueError:
+            return None
+    data = day(row.get("Data Ref.")) if _clean_str(row["Rótulo Data Ref."]) == "dado de" else None
+    age = ((day(row.get("Scanned At")) or datetime.now()) - data).days if data else -1
+    if age < 0:
+        return "idade da referência desconhecida (o CT não informou a data do dado)"
+    return f"referência desatualizada ({age} dias)" if age > CT_MAX_REF_AGE_DAYS else ""
+
+
 def ct_row_to_deal(row: dict[str, Any], fx_global: float) -> Deal:
     """CardTrader chase_*.xlsx (33 colunas, v2.13). Margens da fonte vêm em
     FRAÇÃO e base=revenda; aqui recomputamos dos preços brutos."""
@@ -442,6 +462,9 @@ def ct_row_to_deal(row: dict[str, Any], fx_global: float) -> Deal:
         deal.review_reasons.append(
             "referência de variante/edição não certificada pelo CT: "
             + (_clean_str(row["Ref Compatível"]) or "sem informação") + (f" ({motivo})" if motivo else ""))
+    idade = _ct_ref_age_issue(row)
+    if idade:
+        deal.review_reasons.append(idade)
     alerta = _clean_str(row.get("Alerta Descrição"))
     if alerta:
         deal.review_reasons.append(f"a descrição do vendedor contradiz a oferta: {alerta}")
@@ -494,7 +517,7 @@ def _myp_tcg_search_fallback(card_name: str) -> str:
 
 def myp_row_to_deal(row: dict[str, Any], fx_global: float) -> Deal:
     """MYP results/*.xlsx (15 colunas, v5.11). Preços já em BRL; 'Margin %'
-    da fonte é FRAÇÃO base=compra — recomputamos mesmo assim (uniformidade).
+    da fonte é FRAÇÃO sobre a venda — recomputamos mesmo assim (uniformidade).
     Atenção conhecida: raridade do MYP é pouco confiável (SIR/HR podem vir
     como 'Comum') — fica em nota."""
     name_raw = _clean_str(_col(row, "Card Name"))
@@ -570,6 +593,8 @@ def myp_row_to_deal(row: dict[str, Any], fx_global: float) -> Deal:
         motivo = _clean_str(_col(row, "Match Reason"))
         deal.review_reasons.append(
             "variante TCG a validar" + (f": {motivo}" if motivo else ""))
+    elif _clean_str(row.get("Match Reason")):   # ex.: "há oferta mais barata em OUTRO acabamento"
+        deal.notas.append("MYP: " + _clean_str(row["Match Reason"]))
     deal.notas.append(note)
     deal.notas.append("raridade MYP pouco confiável (SIR/HR podem vir 'Comum')")
     sellers = _num(_col(row, "NM Sellers"))
@@ -680,7 +705,7 @@ LIGA_FIXED_FX = 5.20
 
 def liga_row_to_deal(row: dict[str, Any], fx_global: float) -> Deal:
     """Liga reports/report_*.json. margin_percent da fonte é PERCENT
-    base=compra; exchange_rate explícito por linha. Sem raridade/Qtd.
+    sobre a venda; exchange_rate explícito por linha. Sem raridade/Qtd.
     card_number e match_score existem desde o report com número na coluna Carta."""
     compra_brl = _num(_col(row, "price_liga_brl"))
     ref_brl = _num(_col(row, "price_tcg_brl"))
@@ -737,39 +762,30 @@ _REPO_NAMES = {
 }
 
 
-def _resolve_base() -> Path:
-    """Onde moram os repos das fontes: ao lado deste repo, se houver algum lá; senão a
-    pasta conhecida que tem MAIS deles (`~/tcg`, pasta oficial do operador desde
-    2026-12-01, `C:\\Users\\mathe\\tcg`; ou `~`, layout antigo). Antes bastava `C:\\Users\\mathe` existir para ser escolhida, mesmo sem nenhum scanner
-    dentro, e todas as fontes falhavam. Override explícito: env `SCANNERS_BASE`."""
+def _search_bases() -> list[Path]:
+    """Pastas onde procurar as fontes, em ordem: ao lado deste repo; `~/tcg` (pasta oficial
+    do operador desde 2026-12-01, `C:\\Users\\mathe\\tcg`); `~` (layout antigo).
+    `SCANNERS_BASE` (env) substitui todas."""
     env = os.environ.get("SCANNERS_BASE")
     if env:
-        return Path(env)
-    here, home, legacy = Path(__file__).resolve().parent.parent, Path.home(), Path(r"C:\Users\mathe")
-
-    def found(base: Path) -> int:
-        return sum(any((base / n).is_dir() for n in names) for names in _REPO_NAMES.values())
-    if found(here):
-        return here
-    best = max([home / "tcg", legacy / "tcg", home, legacy], key=found)  # empate = o primeiro
-    return best if found(best) else here
+        return [Path(env)]
+    home, legacy = Path.home(), Path(r"C:\Users\mathe")
+    return [Path(__file__).resolve().parent.parent, home / "tcg", legacy / "tcg", home, legacy]
 
 
-def _resolve_repo(base: Path, *names: str) -> Path:
-    """Primeiro nome de pasta que existe sob `base`; senão o primeiro (default).
+def _resolve_repo(*names: str) -> Path:
+    """Primeira pasta que existe, CADA fonte por si: uma só pasta base fazia sumir as outras
+    três (bastava `C:\\Users\\mathe` existir, mesmo sem scanner nenhum dentro). Nenhuma →
+    o caminho esperado, para o erro dizer onde deveria estar.
 
     `names` aceita aliases porque o nome local do repo pode divergir do nome no
     GitHub (ex.: Liga = `liga-pokemon-scanner` local vs `liga-cards-scanner` clone)."""
-    for n in names:
-        cand = base / n
-        if cand.exists():
-            return cand
-    return base / names[0]
+    bases = _search_bases()
+    return next((b / n for b in bases for n in names if (b / n).is_dir()), bases[0] / names[0])
 
 
-_BASE = _resolve_base()
+REPOS = {src: _resolve_repo(*names) for src, names in _REPO_NAMES.items()}
 COMC_ERAS = ("recent", "middle", "vintage")   # eras do scanner-comc (config.VALID_ERAS)
-REPOS = {src: _resolve_repo(_BASE, *names) for src, names in _REPO_NAMES.items()}
 
 
 @dataclass

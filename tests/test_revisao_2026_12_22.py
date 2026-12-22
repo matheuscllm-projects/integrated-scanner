@@ -219,17 +219,55 @@ def _mkrepos(base, *names):
         (base / n).mkdir(parents=True)
 
 
-def test_base_is_where_the_scanners_really_are(tmp_path, monkeypatch):
+def test_each_source_is_found_where_it_really_is(tmp_path, monkeypatch):
     """Repos em ~/tcg com ~ existindo: antes escolhia ~ (vazio) e TODA fonte falhava."""
     monkeypatch.delenv("SCANNERS_BASE", raising=False)
     monkeypatch.setattr(normalize.Path, "home", classmethod(lambda cls: tmp_path))
     monkeypatch.setattr(normalize, "__file__", str(tmp_path / "outro" / "integrated-scanner" / "normalize.py"))
-    _mkrepos(tmp_path / "tcg", "card-trader-scanner", "scanner-comc")
-    assert normalize._resolve_base() == tmp_path / "tcg"
-    _mkrepos(tmp_path / "outro", "myp-arbitrage-scanner")      # ao lado do integrado vence
-    assert normalize._resolve_base() == tmp_path / "outro"
-    monkeypatch.setenv("SCANNERS_BASE", str(tmp_path))
-    assert normalize._resolve_base() == tmp_path
+    _mkrepos(tmp_path / "tcg", "card-trader-scanner", "liga-pokemon-scanner")
+    find = lambda src: normalize._resolve_repo(*normalize._REPO_NAMES[src])
+    assert find("ct") == tmp_path / "tcg" / "card-trader-scanner"
+    assert find("liga") == tmp_path / "tcg" / "liga-pokemon-scanner"
+    _mkrepos(tmp_path / "outro", "card-trader-scanner")   # um clone ao lado não esconde os outros
+    assert find("ct") == tmp_path / "outro" / "card-trader-scanner"
+    assert find("liga") == tmp_path / "tcg" / "liga-pokemon-scanner"
+    assert find("myp") == tmp_path / "outro" / "myp-arbitrage-scanner"   # nenhuma: caminho esperado
+    monkeypatch.setenv("SCANNERS_BASE", str(tmp_path / "x"))
+    assert find("ct") == tmp_path / "x" / "card-trader-scanner"
+
+
+@pytest.mark.parametrize("label,date,ok", [
+    ("dado de", "2026-12-20 17:05", True), ("dado de", "2026-12-15", True),
+    ("dado de", "2026-12-14", False), ("dado de", "2026-12-25", False),
+    ("dado de", "", False), ("buscado em", "2026-12-22 10:00", False)])
+def test_ct_old_or_undated_reference_is_never_clean(label, date, ok):
+    d = ct_row_to_deal(dict(CT, **{"Rótulo Data Ref.": label, "Data Ref.": date,
+                                   "Scanned At": "2026-12-22 11:00"}), 5.0)
+    assert (bucket_for(d) == LIMPO) is ok, d.review_reasons
+
+
+def test_special_printing_is_not_called_the_cheapest_copy_of_the_base_card():
+    [card] = group_cross_source([
+        ct_row_to_deal(dict(CT, **{"Card Name": "Aerodactyl", "Nº": "1"}), 5.0),
+        comc_row_to_deal(dict(COMC, card="Aerodactyl (Prerelease)", number="1/62"), 5.0)])
+    assert card.validar and "impressão especial" in card.motivo
+
+
+def test_art_description_does_not_ask_for_validation():
+    [card] = group_cross_source([
+        ct_row_to_deal(dict(CT, **{"Card Name": "Rayquaza VMAX", "Nº": "218"}), 5.0),
+        comc_row_to_deal(dict(COMC, card="Rayquaza VMAX (Alternate Art Secret)", number="218/203"), 5.0)])
+    assert not card.validar, card.motivo
+
+
+def test_myp_cheaper_offer_in_other_finish_is_told():
+    d = myp_row_to_deal(dict(MYP, **{"Match Reason": "há oferta mais barata em OUTRO acabamento"}), 5.0)
+    assert bucket_for(d) == LIMPO and any("OUTRO acabamento" in n for n in d.notas)
+
+
+def test_liga_collection_limit_grows_with_the_scope():
+    assert run_integrated.source_timeout("liga-collect", resolve_scope("PRE")) == run_integrated.LIGA_COLLECT_TIMEOUT
+    assert run_integrated.source_timeout("liga-collect", resolve_scope("group2")) == 12 * 15 * 60
 
 
 def test_ct_heuristic_score_is_read_from_its_current_column():

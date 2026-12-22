@@ -102,7 +102,8 @@ _REGISTRY: list[SetEntry] = [
     #   (era "STB", que o coletor recusa: derrubava a coleta do escopo INTEIRO).
     #   COMC: comc_set_slugs.json tem os SWSH validados desde 2026-09-02. O allowlist é
     #   por NOME (o código da tcgcsv é "SWSH12", não "SIT"); a Trainer/Galarian Gallery é
-    #   um set à parte lá, por isso entra como subset. BLK/WHT seguem sem caminho na COMC/Liga.
+    #   um set à parte lá, por isso entra como subset. O caminho de Silver Tempest lá aponta
+    #   para a galeria (a corrigir na COMC): até lá o set sai como "caminho errado". BLK/WHT seguem sem caminho na COMC/Liga.
     #   MYP: nome canônico EN (mesmo padrão das entradas SV). Subtítulos ÚNICOS →
     #   substring errada = NO-OP inofensivo (casa 0 edições), NUNCA escaneia set
     #   errado (≠ "Scarlet & Violet" base, que colidiria com todos os SV — por isso

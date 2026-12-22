@@ -16,7 +16,7 @@ são as fontes padrão. Ele organiza preços e alertas; a decisão de compra é 
 Python 3.12, ambiente virtual e `pip install -r requirements.txt`.
 Cada fonte deve estar em um clone irmão deste repositório, ou abaixo do diretório
 definido em `SCANNERS_BASE`. No PC do operador a pasta é `C:\Users\mathe\tcg\`;
-sem clone irmão, o integrado procura em `~/tcg` e depois em `~` (layout antigo).
+cada fonte é procurada ao lado deste repo, em `~/tcg` e em `~` (layout antigo).
 Liga aceita `liga-pokemon-scanner` ou `liga-cards-scanner`.
 O integrado prefere o `.venv` de cada fonte; sem ele, usa seu próprio Python.
 Nesse caso, instalar também as dependências das fontes no mesmo ambiente.
@@ -52,8 +52,8 @@ O integrado passa `--delay 3.0` ao MYP para reduzir a frequência de consultas;
 `--myp-delay <segundos>` permite configurar um intervalo positivo e finito.
 `Retry-After` continua sendo respeitado. O orçamento MYP para um escopo finito
 é o maior entre duas horas e 30 minutos por filtro de edição: Grupo 2 recebe
-sete horas. CT (8 min por set + 15) e COMC (5 min por set) também crescem com o
-escopo. Isso é limite de execução, não previsão de duração. `--timeout`
+sete horas. CT (8 min por set + 15), COMC (5 min por set) e a coleta da Liga (15 min por
+set) também crescem com o escopo. Isso é limite de execução, não previsão de duração. `--timeout`
 explícito prevalece, inclusive quando o operador precisa de um limite maior.
 O MYP atualizado salva progresso a cada dez produtos e ao receber falha persistente,
 respeita `Retry-After` e gera XLSX parcial com código 2. Retomada nativa com
@@ -61,7 +61,9 @@ respeita `Retry-After` e gera XLSX parcial com código 2. Retomada nativa com
 
 Liga só roda com `--collect-liga`, pois exige uma coleta nova com navegador.
 Coleta falhou ou CSV não foi atualizado: não usar o CSV anterior.
-COMC só aceita CSV/sidecar recém-produzido nas eras pedidas; exige os requisitos
+O coletor da Liga bloqueado (saída 2) é falha, não parcial: não há CSV novo.
+COMC é chamada só para carta solta Near Mint (sem LP nem graduadas); em `full` lê as
+três eras (`recent`, `middle`, `vintage`). Só aceita CSV/sidecar recém-produzido nas eras pedidas; exige os requisitos
 de navegador do próprio repositório. Os testes ao vivo desta correção cobrem MYP/CT;
 COMC/Liga precisam de validação específica no ambiente de navegador do operador.
 
@@ -173,7 +175,7 @@ não substitui o store da coleta atual. Sem arquivo explícito, não procura o �
 
 ## Códigos de saída do scanner CardTrader
 
-`run_integrated.py` (`CT_EXIT`) lê assim, só para o CT (MYP/COMC/Liga seguem 0 ok, 2 parcial, resto falhou):
+`run_integrated.py` (`CT_EXIT`) lê assim, só para o CT (MYP/COMC seguem 0 ok, 2 parcial, resto falhou):
 
 | exit | significado | status | XLSX lido? |
 |---|---|---|---|

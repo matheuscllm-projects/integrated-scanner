@@ -378,6 +378,18 @@ def _cluster_within_set(items: list[tuple]) -> list[tuple[list[tuple], bool]]:
     return clusters
 
 
+# Palavras que só descrevem a arte: com o mesmo número, a carta é a mesma.
+_ART_WORDS = frozenset("alternate alt full art secret special illustration rare hyper ultra gold rainbow".split())
+
+
+def _printing_label(carta: str) -> str:
+    """Rótulo de impressão entre parênteses: "Aerodactyl (Prerelease)" → "prerelease";
+    "(Poke Ball Pattern)", "(Staff)"... são outro produto com o MESMO número. "" = comum."""
+    words = [w for part in re.findall(r"\(([^()]*)\)", _clean_display_name(carta))
+             for w in _norm(part).split() if w not in _ART_WORDS and not re.search(r"\d+", w)]
+    return " ".join(sorted(words))
+
+
 def _make_card(cset: str, cluster: list[tuple], ambiguo: bool = False) -> CrossSourceCard:
     # melhor deal POR fonte = o mais barato daquela fonte (foco em "onde comprar")
     by_source: dict[str, Deal] = {}
@@ -415,6 +427,8 @@ def _make_card(cset: str, cluster: list[tuple], ambiguo: bool = False) -> CrossS
     if ambiguo:
         motivos.append("nome ambíguo (compatível com ≥2 variantes — ex/v) — "
                        "não fundido, validar manualmente")
+    if len({_printing_label(d.carta) for d in by_source.values()}) > 1:
+        motivos.append("só uma das lojas indica impressão especial: podem ser cartas diferentes")
     if has_unnumbered and not has_numbered:
         motivos.append("casado só por nome (nenhuma fonte deu número)")
     elif has_unnumbered and has_numbered:
