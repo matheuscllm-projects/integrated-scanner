@@ -10,7 +10,7 @@ import new_sets
 import run_integrated as run
 from cross_source import canonical_set_of
 from delivery import bucket_for, build_markdown
-from normalize import Deal, ct_row_to_deal, myp_row_to_deal
+from normalize import COMC_UNCHECKED, Deal, comc_row_to_deal, ct_row_to_deal, myp_row_to_deal
 from set_registry import entries, resolve_scope, to_ct_sets, to_myp_editions
 
 HOJE = date(2026, 12, 22)
@@ -150,6 +150,28 @@ def test_ct_low_listing_alert_leaves_the_clean_bucket():
     assert bucket_for(ct_row_to_deal(base, 5.0)).startswith("Deals limpos")
     d = ct_row_to_deal(dict(base, **{"Alerta Menor Anúncio": "já há anúncio no TCGplayer por US$ 18.00"}), 5.0)
     assert bucket_for(d) == "Validar manualmente" and "US$ 18.00" in d.review_reasons[0]
+
+
+COMC = {"card": "Umbreon ex - 161/131", "number": "161/131", "set": "SV: Prismatic Evolutions",
+        "listing_type": "Raw NM", "condition": "NM", "language": "en", "price_field": "market",
+        "ref_source": "tcgplayer", "confidence": 0.97, "status": "OK", "review_reasons": "", "comc_price": 20.0,
+        "tcg_reference": 40.0, "comc_url": "https://www.comc.com/x", "tcg_url": "https://www.tcgplayer.com/product/1"}
+
+
+def test_comc_doubtful_reference_is_explained_in_plain_words():
+    d = comc_row_to_deal(dict(COMC, status="MATCH_REVIEW",
+                              review_reasons="market÷médio(25.00); market÷menor-anúncio(12.50)"), 5.0)
+    assert bucket_for(d) == "Validar manualmente"
+    assert "1,4× o preço médio" in d.review_reasons[0] and "(US$ 12.50)" in d.review_reasons[0]
+    assert "÷" not in d.review_reasons[0]
+
+
+def test_comc_price_without_sales_check_is_noted_not_demoted():
+    d = comc_row_to_deal(dict(COMC, raw_check="missing", tcg_low=18.0), 5.0)
+    assert bucket_for(d).startswith("Deals limpos") and COMC_UNCHECKED in d.notas
+    assert any("US$ 18.00" in n for n in d.notas)
+    clean = comc_row_to_deal(dict(COMC, raw_check="ok", tcg_low=float("nan")), 5.0)
+    assert COMC_UNCHECKED not in clean.notas and not any("já há anúncio" in n for n in clean.notas)
 
 
 def test_a_profile_given_as_sets_is_still_a_profile(monkeypatch, tmp_path):

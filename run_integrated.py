@@ -48,7 +48,7 @@ if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8")
     sys.stderr.reconfigure(encoding="utf-8")
 
-from normalize import (COMC_ERAS, REPOS, comc_run_summaries, latest_comc_outputs,
+from normalize import (COMC_ERAS, COMC_UNCHECKED, REPOS, comc_run_summaries, latest_comc_outputs,
                        read_comc, read_ct, read_liga, read_myp)
 from delivery import (MIN_MARGEM_VENDA_PCT_DEFAULT, SourceStatus, bucket_for,
                       build_cross_source_markdown, build_markdown,
@@ -868,6 +868,10 @@ def main() -> int:
                 new_status, note = assess_coverage(status_obj.status, src_deals)
                 status_obj.status = new_status
                 status_obj.detail = "; ".join(filter(None, [status_obj.detail, note]))
+            unchecked = sum(COMC_UNCHECKED in d.notas for d in src_deals)
+            if unchecked:
+                status_obj.detail = "; ".join(filter(None, [
+                    status_obj.detail, f"{unchecked} de {len(src_deals)} carta(s) sem comparação com vendas reais"]))
             kept = [d for d in filter_deals(src_deals, args.min_margin, args.notorious_only)
                     if not bucket_for(d, args.min_margin).startswith("Rejeitados")]
             status_obj.deals_kept = len(kept)
