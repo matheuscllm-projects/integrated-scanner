@@ -10,7 +10,7 @@ import new_sets
 import run_integrated as run
 from cross_source import canonical_set_of
 from delivery import bucket_for, build_markdown
-from normalize import COMC_UNCHECKED, Deal, comc_row_to_deal, ct_row_to_deal, myp_row_to_deal
+from normalize import COMC_UNCHECKED, Deal, comc_row_to_deal, ct_row_to_deal, liga_row_to_deal, myp_row_to_deal
 from set_registry import entries, resolve_scope, to_ct_sets, to_myp_editions
 
 HOJE = date(2026, 12, 22)
@@ -172,6 +172,70 @@ def test_comc_price_without_sales_check_is_noted_not_demoted():
     assert any("US$ 18.00" in n for n in d.notas)
     clean = comc_row_to_deal(dict(COMC, raw_check="ok", tcg_low=float("nan")), 5.0)
     assert COMC_UNCHECKED not in clean.notas and not any("já há anúncio" in n for n in clean.notas)
+
+
+LIGA = {"card_name": "Umbreon", "card_number": "059", "set_name": "Prismatic Evolutions", "price_liga_brl": 100.0,
+        "price_tcg_brl": 200.0, "price_tcg_usd": 40.0, "exchange_rate": 5.0, "status": "approved", "match_score": 1.0,
+        "liga_url": "https://liga/x", "tcg_url": "https://www.tcgplayer.com/product/1", "finish": "",
+        "variant": "Holofoil", "price_source": "tcgcsv", "match_note": ""}
+
+
+def test_liga_price_of_the_right_version_can_be_clean():
+    d = liga_row_to_deal(LIGA, 5.0)
+    assert bucket_for(d).startswith("Deals limpos") and d.variant == "Holofoil" and not d.review_reasons
+    d = liga_row_to_deal(dict(LIGA, price_source="pokemontcg"), 5.0)
+    assert bucket_for(d).startswith("Deals limpos") and any("fonte reserva" in n for n in d.notas) and d.variant == ""
+
+
+def test_liga_doubt_goes_to_validation_with_its_reason():
+    d = liga_row_to_deal(dict(LIGA, finish="Master Ball", match_score=0.8,
+                              match_note="preço da versão Master Ball; a mais barata vale US$3.00"), 5.0)
+    assert bucket_for(d) == "Validar manualmente"
+    assert len(d.review_reasons) == 1 and "a mais barata vale US$3.00" in d.review_reasons[0]
+    assert "versão anunciada na Liga: Master Ball" in d.notas
+
+
+def test_liga_old_report_without_source_still_needs_validation():
+    old = {k: v for k, v in LIGA.items() if k not in ("finish", "variant", "price_source", "match_note")}
+    assert bucket_for(liga_row_to_deal(old, 5.0)) == "Validar manualmente"
+
+
+@pytest.mark.parametrize("notes,status", [
+    (["COLEÇÃO NOVA no TCGplayer, fora da lista do scanner: ME06: Delta Reign (DLR)."], "ok"),
+    (["Código da Liga ainda não confirmado para: Black Bolt (BLK)."], "ok"),
+    (["COLEÇÃO NOVA no TCGplayer: X.", "Set(s) que não abriram na Liga, fora desta tabela: SSP."], "parcial"),
+    (["Tabela de preços por versão não carregou para: SSP. Usei a fonte reserva."], "parcial"),
+    (["A tabela de preços do TCGplayer está parada desde 01/12/2026: as margens podem não valer hoje."], "parcial")])
+def test_liga_report_warnings_reach_the_summary(monkeypatch, tmp_path, notes, status):
+    envs = []
+    monkeypatch.setitem(run.REPOS, "liga", tmp_path)
+    for name in ("LOG_DIR", "OUT_DIR"):
+        monkeypatch.setattr(run, name, tmp_path)
+
+    def step(name, cmd, repo, t, log, env_extra=None, **k):
+        folder, file = ("data", "liga_offers.csv") if name == "liga-collect" else ("reports", "report_1.json")
+        (tmp_path / folder).mkdir()
+        (tmp_path / folder / file).write_text("[]", encoding="utf-8")
+        envs.append(env_extra)
+        log.write_text("".join(f"> ⚠️ {n}\n\n" for n in notes), encoding="utf-8")
+        return "ok", "", 1.0
+    monkeypatch.setattr(run, "_run_step", step)
+    got, detail, _, out = run.scan_liga(resolve_scope("PRE"), "t", 60, collect=True, fx=5.0)
+    assert (got, bool(out)) == (status, True) and all(n in detail for n in notes)
+    assert envs[-1]["LIGA_TCG_SOURCE"] == "tcgplayer"
+
+
+def test_liga_rows_priced_with_a_stopped_table_are_not_clean(monkeypatch, tmp_path):
+    report, stores = tmp_path / "report_1.json", []
+    report.write_text(json.dumps([LIGA]), encoding="utf-8")
+    monkeypatch.setattr(run, "OUT_DIR", tmp_path)
+    monkeypatch.setattr(run, "fresh_fx", lambda: 5.0)
+    monkeypatch.setattr(run, "save_store", lambda store, **k: stores.append(store))
+    monkeypatch.setattr("sys.argv", ["x", "--sets", "PRE", "--sources", "liga", "--collect-liga"])
+    for detail in ("", f"A tabela de preços do TCGplayer {run.LIGA_STALE_PRICES} 01/12/2026"):
+        monkeypatch.setattr(run, "scan_liga", lambda *a, _d=detail, **k: ("ok", _d, 1.0, report))
+        run.main()
+    assert [s["deals"][0]["bucket"][:7] for s in stores] == ["Deals l", "Validar"]
 
 
 def test_a_profile_given_as_sets_is_still_a_profile(monkeypatch, tmp_path):
