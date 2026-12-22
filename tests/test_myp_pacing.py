@@ -32,10 +32,14 @@ def test_group2_cli_propagates_pacing_and_full_budget(monkeypatch, tmp_path, ext
     assert stores[0]['diagnostic_limit'] == 0
 
 
-def test_source_timeouts_preserve_overrides_and_other_sources():
+def test_source_timeouts_scale_with_scope_and_preserve_overrides():
     group = resolve_scope('group2')
     assert run.source_timeout('myp', group) == 7 * 3600
-    assert run.source_timeout('ct', group) == run.TIMEOUTS['ct']['quick']
+    # CT só grava no fim e dá até 8 min por set: 14 sets em 45 min = morto, sem nenhuma oferta
+    assert run.source_timeout('ct', group) >= 14 * 8 * 60
+    assert run.source_timeout('ct', resolve_scope('PRE')) == run.TIMEOUTS['ct']['quick']
+    assert run.source_timeout('comc', group) > run.TIMEOUTS['comc']['quick']
+    assert run.source_timeout('liga', group) == run.TIMEOUTS['liga']['quick']
     assert run.source_timeout('myp', resolve_scope('full')) == run.TIMEOUTS['myp']['full']
     assert run.source_timeout('myp', group, 123) == 123
 

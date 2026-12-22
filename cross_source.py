@@ -207,6 +207,18 @@ def _build_set_lookups():
 _BY_NAME, _BY_CT, _BY_LIGA, _BY_CANON, _BY_COMC, _MYP_SUBS = _build_set_lookups()
 _BY_CT.update({"sv2": "PAL", "sv3": "OBF"})  # historical exports only
 
+# Nome de set do TCGplayer, que é o que o COMC exporta: "SV08: Surging Sparks",
+# "SV: Scarlet & Violet 151", "SWSH12: Silver Tempest Trainer Gallery".
+_TCGP_SET_PREFIX = re.compile(r"^(?:SV|SWSH|ME|SM|XY)\d{0,2}[a-z]?:\s*", re.IGNORECASE)
+_TCGP_GALLERY_SUFFIX = re.compile(r"[:\s]+(?:Trainer|Galarian) Gallery$", re.IGNORECASE)
+
+
+def _tcgplayer_set(raw: str) -> Optional[str]:
+    """Só tira prefixo de código e sufixo de gallery (o número TGxx/GGxx já separa a
+    carta) e exige igualdade exata com o nome do registro: nada de substring."""
+    name = _norm(_TCGP_GALLERY_SUFFIX.sub("", _TCGP_SET_PREFIX.sub("", raw)))
+    return "MEW" if name == "scarlet violet 151" else _BY_NAME.get(name)
+
 
 def canonical_set_of(deal: Deal) -> Optional[str]:
     """String de set de uma fonte → código canônico, ou None se não for seguro.
@@ -251,9 +263,7 @@ def canonical_set_of(deal: Deal) -> Optional[str]:
     if "comc" in fonte:
         if up in _BY_COMC:
             return _BY_COMC[up]
-        # COMC pode emitir slug ("prismatic-evolutions") → já normalizado em rawn
-        if rawn in _BY_NAME:
-            return _BY_NAME[rawn]
+        return _tcgplayer_set(raw)
 
     return None
 
@@ -368,6 +378,18 @@ def _cluster_within_set(items: list[tuple]) -> list[tuple[list[tuple], bool]]:
     return clusters
 
 
+# Palavras que só descrevem a arte: com o mesmo número, a carta é a mesma.
+_ART_WORDS = frozenset("alternate alt full art secret special illustration rare hyper ultra gold rainbow".split())
+
+
+def _printing_label(carta: str) -> str:
+    """Rótulo de impressão entre parênteses: "Aerodactyl (Prerelease)" → "prerelease";
+    "(Poke Ball Pattern)", "(Staff)"... são outro produto com o MESMO número. "" = comum."""
+    words = [w for part in re.findall(r"\(([^()]*)\)", _clean_display_name(carta))
+             for w in _norm(part).split() if w not in _ART_WORDS and not re.search(r"\d+", w)]
+    return " ".join(sorted(words))
+
+
 def _make_card(cset: str, cluster: list[tuple], ambiguo: bool = False) -> CrossSourceCard:
     # melhor deal POR fonte = o mais barato daquela fonte (foco em "onde comprar")
     by_source: dict[str, Deal] = {}
@@ -405,6 +427,8 @@ def _make_card(cset: str, cluster: list[tuple], ambiguo: bool = False) -> CrossS
     if ambiguo:
         motivos.append("nome ambíguo (compatível com ≥2 variantes — ex/v) — "
                        "não fundido, validar manualmente")
+    if len({_printing_label(d.carta) for d in by_source.values()}) > 1:
+        motivos.append("só uma das lojas indica impressão especial: podem ser cartas diferentes")
     if has_unnumbered and not has_numbered:
         motivos.append("casado só por nome (nenhuma fonte deu número)")
     elif has_unnumbered and has_numbered:

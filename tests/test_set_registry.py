@@ -3,7 +3,7 @@
 Trava o contrato que a varredura coordenada depende:
   - o profile "quick" reproduz BYTE A BYTE as listas hardcoded antigas (CT/MYP)
     — garantia de não-regressão pros 29 testes e pra memória do operador;
-  - era ME (ASH/PFO/CHR) pula Liga/CT/COMC com a fonte marcada em "skipped";
+  - era ME (ASH/PFO/CHR) vai ao MYP e ao CT; Liga/COMC pulam, marcadas em "skipped";
   - tradutores devolvem a convenção certa de cada fonte (CT minúsculo, MYP
     substring exata, Liga código, COMC (era, allowlist));
   - escopo livre é case-insensitive, dedupa e rejeita código desconhecido.
@@ -24,14 +24,15 @@ HERE = Path(__file__).resolve().parent.parent
 # Copiadas literais do run_integrated.py PRÉ-registry (CT_QUICK_SETS /
 # MYP_QUICK_EDITIONS). Se um destes mudar, é decisão consciente — atualize aqui.
 LEGACY_CT_QUICK = ["pre", "ssp", "jtg", "scr", "twm", "sfa", "paf", "mew"]
+ME_CT = ["asc", "por", "cri"]   # incluídos em 2026-12-22: a tcgcsv tem preço real dos três
 LEGACY_MYP_QUICK = ["Prismatic", "Surging", "Journey", "Stellar", "Twilight",
                     "Shrouded", "Paldean Fates", "151", "Ascended Heroes",
                     "Perfect Order", "Chaos Rising"]
 
 
-def test_quick_reproduces_legacy_ct_byte_for_byte():
-    ct, _ = to_ct_sets(resolve_scope("quick"))
-    assert ct == LEGACY_CT_QUICK
+def test_quick_ct_is_legacy_list_plus_mega_evolution():
+    ct, skipped = to_ct_sets(resolve_scope("quick"))
+    assert ct == LEGACY_CT_QUICK + ME_CT and skipped == []
 
 
 def test_quick_reproduces_legacy_myp_byte_for_byte():
@@ -40,12 +41,12 @@ def test_quick_reproduces_legacy_myp_byte_for_byte():
     assert skipped == []  # MYP cobre tudo do quick (inclusive ME)
 
 
-def test_me_skipped_from_liga_ct_comc_with_note():
+def test_me_covered_by_myp_and_ct_skipped_from_liga_comc_with_note():
     scope = resolve_scope("ASH,PFO,CHR")  # só era ME
     ct, ct_sk = to_ct_sets(scope)
     liga, liga_sk = to_liga_codes(scope)
     comc, comc_sk = to_comc(scope)
-    assert ct == [] and set(ct_sk) == {"ASH", "PFO", "CHR"}
+    assert ct == ME_CT and ct_sk == []
     assert liga == [] and set(liga_sk) == {"ASH", "PFO", "CHR"}
     assert comc == [] and set(comc_sk) == {"ASH", "PFO", "CHR"}
     # MYP cobre ME

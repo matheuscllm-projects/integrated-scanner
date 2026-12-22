@@ -11,8 +11,8 @@ DECISÕES DE DESIGN (documentadas porque as fontes divergem):
    ROI sobre a aquisição = (referência − compra) / compra é uma métrica
    SEPARADA (`roi_pct` / coluna "ROI aquisição %"), exibida à parte e NUNCA
    usada no corte: 30% de margem sobre a venda ≠ 30% de ROI (equivale a
-   42,86% de ROI). Cada scanner usa uma base diferente (MYP e Liga: compra;
-   CardTrader e COMC: venda), por isso recomputamos aqui dos preços brutos.
+   42,86% de ROI). As quatro fontes já cortam sobre a venda, mas em unidades
+   diferentes (fração ou inteiro): aqui recomputamos sempre dos preços brutos.
    Os dois números são sempre DERIVADOS dos preços da linha (propriedades de
    `Deal`), nunca armazenados à parte — não há como divergirem do preço.
    Preço de compra ou referência ausente/zero → None ("sem referência"),
@@ -150,6 +150,14 @@ def _clean_str(value: Any) -> str:
         return ""
     s = str(value).strip()
     return "" if s.lower() == "nan" else s
+
+
+def _clean_number(value: Any) -> str:
+    """Número de coleção → str. Coluna só com números e alguma célula vazia chega do
+    pandas como float: 161.0 é a carta "161" (nunca "161.0", que viraria "1610")."""
+    if isinstance(value, float) and value.is_integer():
+        value = int(value)
+    return _clean_str(value)
 
 
 def _valid_prices(ref_brl: float, compra_brl: float) -> bool:
@@ -381,6 +389,26 @@ def _col(row: dict[str, Any], *candidates: str) -> Any:
     return None
 
 
+CT_MAX_REF_AGE_DAYS = 7   # mesmo limite do CT (--max-ref-age-days; provisório, é do dono)
+
+
+def _ct_ref_age_issue(row: dict[str, Any]) -> str:
+    """Mesmo crivo de idade do postprocess do CT ('' = referência em dia). Só vale a data
+    do DADO; "buscado em" é a hora da busca e não diz a idade. Coluna ausente = XLSX antigo."""
+    if "Rótulo Data Ref." not in row:
+        return ""
+    def day(value: Any) -> Optional[datetime]:
+        try:
+            return datetime.strptime(_clean_str(value)[:10], "%Y-%m-%d")
+        except ValueError:
+            return None
+    data = day(row.get("Data Ref.")) if _clean_str(row["Rótulo Data Ref."]) == "dado de" else None
+    age = ((day(row.get("Scanned At")) or datetime.now()) - data).days if data else -1
+    if age < 0:
+        return "idade da referência desconhecida (o CT não informou a data do dado)"
+    return f"referência desatualizada ({age} dias)" if age > CT_MAX_REF_AGE_DAYS else ""
+
+
 def ct_row_to_deal(row: dict[str, Any], fx_global: float) -> Deal:
     """CardTrader chase_*.xlsx (33 colunas, v2.13). Margens da fonte vêm em
     FRAÇÃO e base=revenda; aqui recomputamos dos preços brutos."""
@@ -391,11 +419,11 @@ def ct_row_to_deal(row: dict[str, Any], fx_global: float) -> Deal:
     fx = ref_brl / ref_usd if ref_usd > 0 else fx_global
     deal = Deal(
         fonte="CardTrader",
-        carta=str(_col(row, "Card Name") or ""),
-        set_name=str(_col(row, "Set") or ""),
-        numero=str(_col(row, "Nº", "N°") or ""),
-        raridade=str(_col(row, "Rarity") or ""),
-        chase_tier=str(_col(row, "Chase Tier") or ""),
+        carta=_clean_str(_col(row, "Card Name")),
+        set_name=_clean_str(_col(row, "Set")),
+        numero=_clean_number(_col(row, "Nº", "N°")),
+        raridade=_clean_str(_col(row, "Rarity")),
+        chase_tier=_clean_str(_col(row, "Chase Tier")),
         compra_brl=compra_brl,
         compra_usd=compra_brl / fx if fx else 0.0,
         fx=fx,
@@ -403,10 +431,13 @@ def ct_row_to_deal(row: dict[str, Any], fx_global: float) -> Deal:
         ref_usd=ref_usd,
         lucro_brl=ref_brl - compra_brl,
         qtd=int(_num(_col(row, "Qtd"), 0)) or None,
-        link_oferta=str(_col(row, "Link CardTrader") or ""),
-        link_tcg=str(_col(row, "Link TCG") or ""),
+        link_oferta=_clean_str(_col(row, "Link CardTrader")),
+        link_tcg=_clean_str(_col(row, "Link TCG")),
     )
-    val = _col(row, "Valorização (0-100)", "Valoriza")
+    # Nome atual da coluna primeiro. Sem ela, a busca por trecho pegaria a coluna de NOTAS
+    # ("Valorização — Notas", texto) e gravaria 0 para toda carta.
+    val = next((row[c] for c in ("Score heurístico (raridade+idade+preço, 0-100)",
+                                 "Valorização (0-100)") if c in row), None)
     if val is not None and not (isinstance(val, float) and math.isnan(val)):
         deal.valorizacao = int(_num(val))
     val_notes = _col(row, "Valorização — Notas")
@@ -424,7 +455,30 @@ def ct_row_to_deal(row: dict[str, Any], fx_global: float) -> Deal:
     deal.scanned_at = _clean_str(row.get("Scanned At"))
     if _clean_str(row.get("Variante Baixa Confiança")).lower() in {"sim", "yes", "true", "1"}:
         deal.review_reasons.append("variante de baixa confiança na fonte")
-    if deal.validation_status not in {"VALIDATED_REAL", "VALIDATED_MARKUP"}:
+    # Mesmos crivos do postprocess do CT: sem referência da MESMA edição/acabamento a
+    # margem pode ser de outra versão da carta. Coluna ausente = XLSX antigo (nada muda).
+    if "Ref Compatível" in row and _clean_str(row["Ref Compatível"]).lower() != "sim":
+        motivo = _clean_str(row.get("Acabamento Inferido (motivo)"))
+        deal.review_reasons.append(
+            "referência de variante/edição não certificada pelo CT: "
+            + (_clean_str(row["Ref Compatível"]) or "sem informação") + (f" ({motivo})" if motivo else ""))
+    idade = _ct_ref_age_issue(row)
+    if idade:
+        deal.review_reasons.append(idade)
+    alerta = _clean_str(row.get("Alerta Descrição"))
+    if alerta:
+        deal.review_reasons.append(f"a descrição do vendedor contradiz a oferta: {alerta}")
+    versao = _clean_str(row.get("Alerta Versão"))
+    if versao:
+        deal.review_reasons.append(f"o preço pode ser de outra impressão da mesma carta: {versao}")
+    if re.match(r"(?:TG|GG)\d", deal.numero, re.IGNORECASE):
+        deal.review_reasons.append("número TG/GG (gallery): o CT não aprova pela referência, validar")
+    elif re.match(r"\d+[A-Za-z]", deal.numero):
+        deal.review_reasons.append(f"número {deal.numero} com letra (promo/League): referência pode ser da versão comum")
+    if deal.validation_status == "OUTRO_ANUNCIO":
+        deal.review_reasons.append("o preço conferido é de outro anúncio do mesmo vendedor, bem abaixo do visto "
+                                   "no scan: conferir se é a mesma carta")
+    elif deal.validation_status not in {"VALIDATED_REAL", "VALIDATED_MARKUP"}:
         deal.review_reasons.append("oferta CT sem validação atual: " + (deal.validation_status or "não informada"))
     elif live <= 0:  # VALIDATED_* sem LIVE (ex.: API mudou): nunca presumir o raw como checkout
         deal.review_reasons.append("preço de checkout não validado (LIVE ausente)")
@@ -434,7 +488,8 @@ def ct_row_to_deal(row: dict[str, Any], fx_global: float) -> Deal:
     return deal
 
 
-_MYP_NUMBER_RE = re.compile(r"\((\d+[a-zA-Z]?)\s*/\s*\d+\)\s*$")
+# Aceita também a numeração com letras: "(TG12/TG30)", "(GG44/GG70)", "(SV107/SV122)".
+_MYP_NUMBER_RE = re.compile(r"\(([A-Za-z]{0,5}\d+[a-zA-Z]?)\s*/\s*[A-Za-z]{0,5}\d+\)\s*$")
 
 # O catálogo do MYP concatena nome PT + nome EN da edição SEM separador
 # ("Escarlate e Violeta: Máscaras do CrepúsculoSV06: Twilight Masquerade").
@@ -468,17 +523,17 @@ def _myp_tcg_search_fallback(card_name: str) -> str:
 
 def myp_row_to_deal(row: dict[str, Any], fx_global: float) -> Deal:
     """MYP results/*.xlsx (15 colunas, v5.11). Preços já em BRL; 'Margin %'
-    da fonte é FRAÇÃO base=compra — recomputamos mesmo assim (uniformidade).
+    da fonte é FRAÇÃO sobre a venda — recomputamos mesmo assim (uniformidade).
     Atenção conhecida: raridade do MYP é pouco confiável (SIR/HR podem vir
     como 'Comum') — fica em nota."""
-    name_raw = str(_col(row, "Card Name") or "")
+    name_raw = _clean_str(_col(row, "Card Name"))
     m = _MYP_NUMBER_RE.search(name_raw)
     numero = m.group(1) if m else ""
     carta = _MYP_NUMBER_RE.sub("", name_raw).strip()
     compra_brl = _num(_col(row, "MYP EN NM (R$)"))
     ref_brl = _num(_col(row, "TCG Player (R$)"))
     fx = fx_global
-    rarity = str(_col(row, "Rarity") or "")
+    rarity = _clean_str(_col(row, "Rarity"))
     # Honestidade (espelha MYP v5.16): o preço TCG do MYP pode ser REAL
     # (pokemontcg.io OU tcgcsv) ou FALLBACK (`.estat-tcg`, uma estimativa do
     # próprio MYP). O fallback às vezes mapeia a carta errada e infla o "preço
@@ -498,7 +553,7 @@ def myp_row_to_deal(row: dict[str, Any], fx_global: float) -> Deal:
     deal = Deal(
         fonte="MYP",
         carta=carta,
-        set_name=clean_myp_edition(str(_col(row, "Edition") or "")),
+        set_name=clean_myp_edition(_clean_str(_col(row, "Edition"))),
         numero=numero,
         raridade=rarity,
         chase_tier=classify_chase_tier(rarity),
@@ -510,7 +565,7 @@ def myp_row_to_deal(row: dict[str, Any], fx_global: float) -> Deal:
         lucro_brl=ref_brl - compra_brl,
         qtd=None,  # MYP não informa estoque da oferta mais barata
         valorizacao=score,
-        link_oferta=str(_col(row, "URL") or ""),
+        link_oferta=_clean_str(row.get("URL")),
         # v5.11.2 do MYP exporta "TCG URL" (texto plano); XLSX antigo não
         # tem a coluna → fallback de busca por nome (sem duplicar setcodes).
         link_tcg=_clean_str(_col(row, "TCG URL")),
@@ -527,7 +582,10 @@ def myp_row_to_deal(row: dict[str, Any], fx_global: float) -> Deal:
     deal.price_source = _tcg_src
     deal.price_status = "real" if tcg_is_real else "fallback"
     deal.scanned_at = _clean_str(row.get("Updated"))
-    deal.variant = _clean_str(row.get("Variant"))
+    # Acabamento da referência usada na margem (MYP v5.20: "TCG Finish"). Só vale como
+    # variante identificada quando o MYP marcou o casamento como VERIFIED.
+    if _clean_str(row.get("Match Status")).upper() == "VERIFIED":
+        deal.variant = _clean_str(row.get("TCG Finish"))
     if numero and re.search(r"\((\d+)\s*/\s*(\d+)\)", name_raw):
         n, total = map(int, re.search(r"\((\d+)\s*/\s*(\d+)\)", name_raw).groups())
         if n > total and rarity == "Comum":
@@ -541,6 +599,8 @@ def myp_row_to_deal(row: dict[str, Any], fx_global: float) -> Deal:
         motivo = _clean_str(_col(row, "Match Reason"))
         deal.review_reasons.append(
             "variante TCG a validar" + (f": {motivo}" if motivo else ""))
+    elif _clean_str(row.get("Match Reason")):   # ex.: "há oferta mais barata em OUTRO acabamento"
+        deal.notas.append("MYP: " + _clean_str(row["Match Reason"]))
     deal.notas.append(note)
     deal.notas.append("raridade MYP pouco confiável (SIR/HR podem vir 'Comum')")
     sellers = _num(_col(row, "NM Sellers"))
@@ -558,6 +618,36 @@ def myp_row_to_deal(row: dict[str, Any], fx_global: float) -> Deal:
     return deal
 
 
+# Crivos do relatório do próprio COMC (reporter.classify_row), que o CSV não traz prontos.
+COMC_TRUST_CONFIDENCE = 0.90
+COMC_EXTREME_DISCOUNT_PCT = 60
+
+
+def _comc_quality(deal: Deal, row: dict[str, Any]) -> None:
+    """Leva para o integrado o que o COMC já sabe da linha: tipo (solta NM / LP / slab),
+    fonte da referência e motivos de MATCH_REVIEW."""
+    kind = _clean_str(row.get("listing_type"))
+    cond = deal.condition.lower().replace("near mint", "nm")
+    if (kind and kind.lower().replace("near mint", "nm") != "raw nm") or (cond and cond != "nm"):
+        deal.validation_status = "rejected"   # invariante NM: nunca vira deal nem "mais barata"
+        deal.review_reasons.append(f"fora do padrão Near Mint: {kind or deal.condition}")
+    if deal.price_source == "tcgplayer":
+        field_used = _clean_str(row.get("price_field"))
+        if field_used in ("", "market"):
+            deal.price_status = "real"
+        else:
+            deal.review_reasons.append(f"TCGplayer sem preço market (usado: {field_used})")
+    if _clean_str(row.get("status")) not in ("", "OK"):
+        deal.review_reasons.append("COMC pede revisão: "
+                                   + (_clean_str(row.get("review_reasons")) or _clean_str(row.get("status"))))
+    conf = row.get("confidence")
+    if conf is not None and _num(conf) < COMC_TRUST_CONFIDENCE:
+        deal.review_reasons.append(f"casamento carta×referência com confiança {_num(conf):.2f}")
+    margin = sale_margin_pct(deal.ref_usd, deal.compra_usd)
+    if margin is not None and margin >= COMC_EXTREME_DISCOUNT_PCT:
+        deal.review_reasons.append(f"desconto extremo (≥{COMC_EXTREME_DISCOUNT_PCT}%) — revisar")
+
+
 def comc_row_to_deal(row: dict[str, Any], fx_global: float) -> Deal:
     """COMC results/comc_deals_*.csv (19 colunas). Preços em USD; margin_pct
     da fonte é PERCENT base=revenda — recomputamos (uniformidade)."""
@@ -568,15 +658,15 @@ def comc_row_to_deal(row: dict[str, Any], fx_global: float) -> Deal:
     # Sem câmbio NÃO se calcula (nem se presume): R$ fica 0 = "sem preço", USD preservado.
     compra_brl = 0.0 if no_fx else compra_usd * fx
     ref_brl = 0.0 if no_fx else ref_usd * fx
-    rarity = str(_col(row, "rarity") or "")
-    name_raw = str(_col(row, "card") or "")
-    carta = re.sub(r"\s*-\s*\d+[a-zA-Z]?/\d+\s*$", "", name_raw).strip()
+    rarity = _clean_str(_col(row, "rarity"))
+    name_raw = _clean_str(row.get("card"))
+    carta = re.sub(r"\s*-\s*[A-Za-z]{0,5}\d+[a-zA-Z]?/[A-Za-z]{0,5}\d+\s*$", "", name_raw).strip()
     score, note = compute_valorization(rarity, None, ref_usd)
     deal = Deal(
         fonte="COMC",
         carta=carta or name_raw,
-        set_name=str(_col(row, "set") or ""),
-        numero=str(_col(row, "number") or ""),
+        set_name=_clean_str(row.get("set")),
+        numero=_clean_number(row.get("number")),
         raridade=rarity,
         chase_tier=classify_chase_tier(rarity),
         compra_brl=compra_brl,
@@ -588,8 +678,11 @@ def comc_row_to_deal(row: dict[str, Any], fx_global: float) -> Deal:
         data_issue="cambio_ausente" if no_fx else "",
         qtd=int(_num(_col(row, "quantity"), 0)) or None,
         valorizacao=score,
-        link_oferta=str(_col(row, "comc_url") or ""),
-        link_tcg=str(_col(row, "tcg_url") or ""),
+        link_oferta=_clean_str(_col(row, "comc_url")),
+        # A referência clicável é a que sustenta o preço: LP/slab usam vendas (ref_url).
+        link_tcg=(_clean_str(row.get("ref_url"))
+                  if _clean_str(row.get("ref_source")).startswith("pricecharting") else "")
+        or _clean_str(row.get("tcg_url")),
     )
     if no_fx:
         deal.review_reasons.append("câmbio ausente — USD→BRL não calculado (informe --fx); "
@@ -598,9 +691,10 @@ def comc_row_to_deal(row: dict[str, Any], fx_global: float) -> Deal:
     cond = _col(row, "condition")
     deal.condition = _clean_str(cond)
     deal.language = _clean_str(row.get("language"))
-    deal.variant = _clean_str(row.get("variant"))
+    deal.variant = _clean_str(row.get("sub_type")) or _clean_str(row.get("variant"))
     deal.price_source = _clean_str(row.get("ref_source"))
     deal.scanned_at = _clean_str(row.get("scanned_at"))
+    _comc_quality(deal, row)
     if cond and str(cond) != "nan":
         deal.notas.append(f"condição {cond}")
     conf = _num(_col(row, "confidence"))
@@ -611,9 +705,14 @@ def comc_row_to_deal(row: dict[str, Any], fx_global: float) -> Deal:
     return deal
 
 
+# Câmbio que o scanner da Liga usa quando ninguém informa um (currency.DEFAULT_USD_BRL_RATE).
+LIGA_FIXED_FX = 5.20
+
+
 def liga_row_to_deal(row: dict[str, Any], fx_global: float) -> Deal:
     """Liga reports/report_*.json. margin_percent da fonte é PERCENT
-    base=compra; exchange_rate explícito por linha. Sem raridade/Qtd."""
+    sobre a venda; exchange_rate explícito por linha. Sem raridade/Qtd.
+    card_number e match_score existem desde o report com número na coluna Carta."""
     compra_brl = _num(_col(row, "price_liga_brl"))
     ref_brl = _num(_col(row, "price_tcg_brl"))
     ref_usd = _num(_col(row, "price_tcg_usd"))
@@ -621,8 +720,9 @@ def liga_row_to_deal(row: dict[str, Any], fx_global: float) -> Deal:
     score, note = compute_valorization(None, None, ref_usd)
     deal = Deal(
         fonte="Liga",
-        carta=str(_col(row, "card_name") or ""),
-        set_name=str(_col(row, "set_name") or ""),
+        carta=_clean_str(_col(row, "card_name")),
+        set_name=_clean_str(_col(row, "set_name")),
+        numero=_clean_number(row.get("card_number")),
         compra_brl=compra_brl,
         compra_usd=compra_brl / fx if fx else 0.0,
         fx=fx,
@@ -631,16 +731,26 @@ def liga_row_to_deal(row: dict[str, Any], fx_global: float) -> Deal:
         lucro_brl=ref_brl - compra_brl,
         qtd=None,
         valorizacao=score,
-        link_oferta=str(_col(row, "liga_url") or ""),
-        link_tcg=str(_col(row, "tcg_url") or ""),
+        link_oferta=_clean_str(_col(row, "liga_url")),
+        link_tcg=_clean_str(_col(row, "tcg_url")),
     )
     deal.notas.append(note)
     deal.notas.append("Liga sem raridade no output — score só por preço-âncora")
-    deal.condition = _clean_str(row.get("condition"))
-    deal.language = _clean_str(row.get("language"))
+    # O coletor da Liga só grava oferta EN + NM (invariante de lá); o report não repete.
+    deal.condition = _clean_str(row.get("condition")) or "NM"
+    deal.language = _clean_str(row.get("language")) or "EN"
     deal.variant = _clean_str(row.get("variant"))
     deal.validation_status = _clean_str(row.get("status"))
     deal.price_source = _clean_str(row.get("price_source"))
+    if not deal.price_source:
+        deal.review_reasons.append("Liga não informa a fonte nem o acabamento da referência")
+    score_match = row.get("match_score")
+    if score_match is not None and _num(score_match) < 1.0:
+        # mesmo crivo do report da Liga: abaixo de 1.0 a referência pode ser de outra versão
+        deal.review_reasons.append(f"match aproximado na Liga ({_num(score_match):.2f}): "
+                                   "referência pode ser de outra versão da carta")
+    if fx == LIGA_FIXED_FX and fx_global != LIGA_FIXED_FX:
+        deal.review_reasons.append(f"câmbio fixo de R${fx:.2f} da Liga: não é a cotação do dia")
     _flag_notorious(deal)
     _flag_missing_prices(deal)
     return deal
@@ -650,42 +760,38 @@ def liga_row_to_deal(row: dict[str, Any], fx_global: float) -> Deal:
 # FILE READERS — descobrem e leem o output mais recente de cada fonte.
 # ══════════════════════════════════════════════════════════════════════
 
-def _resolve_base() -> Path:
-    """Onde moram os repos das fontes (irmãos do integrated-scanner).
+_REPO_NAMES = {
+    "ct": ("card-trader-scanner",),
+    "myp": ("myp-arbitrage-scanner",),
+    "comc": ("scanner-comc",),
+    "liga": ("liga-pokemon-scanner", "liga-cards-scanner"),   # nome local vs. nome no GitHub
+}
 
-    - Máquina Windows do operador: `C:\\Users\\mathe` (layout canônico).
-    - Sessão Claude Code na nuvem / outra máquina: os repos são clonados como
-      IRMÃOS deste repo (ex.: /home/user/integrated-scanner + /home/user/myp-...).
-    Override explícito via env `SCANNERS_BASE`. Preserva o comportamento
-    Windows (o caminho existe lá) e funciona no container sem editar nada."""
+
+def _search_bases() -> list[Path]:
+    """Pastas onde procurar as fontes, em ordem: ao lado deste repo; `~/tcg` (pasta oficial
+    do operador desde 2026-12-01, `C:\\Users\\mathe\\tcg`); `~` (layout antigo).
+    `SCANNERS_BASE` (env) substitui todas."""
     env = os.environ.get("SCANNERS_BASE")
     if env:
-        return Path(env)
-    win = Path(r"C:\Users\mathe")
-    if win.exists():
-        return win
-    return Path(__file__).resolve().parent.parent
+        return [Path(env)]
+    home, legacy = Path.home(), Path(r"C:\Users\mathe")
+    return [Path(__file__).resolve().parent.parent, home / "tcg", legacy / "tcg", home, legacy]
 
 
-def _resolve_repo(base: Path, *names: str) -> Path:
-    """Primeiro nome de pasta que existe sob `base`; senão o primeiro (default).
+def _resolve_repo(*names: str) -> Path:
+    """Primeira pasta que existe, CADA fonte por si: uma só pasta base fazia sumir as outras
+    três (bastava `C:\\Users\\mathe` existir, mesmo sem scanner nenhum dentro). Nenhuma →
+    o caminho esperado, para o erro dizer onde deveria estar.
 
     `names` aceita aliases porque o nome local do repo pode divergir do nome no
     GitHub (ex.: Liga = `liga-pokemon-scanner` local vs `liga-cards-scanner` clone)."""
-    for n in names:
-        cand = base / n
-        if cand.exists():
-            return cand
-    return base / names[0]
+    bases = _search_bases()
+    return next((b / n for b in bases for n in names if (b / n).is_dir()), bases[0] / names[0])
 
 
-_BASE = _resolve_base()
-REPOS = {
-    "ct": _resolve_repo(_BASE, "card-trader-scanner"),
-    "myp": _resolve_repo(_BASE, "myp-arbitrage-scanner"),
-    "comc": _resolve_repo(_BASE, "scanner-comc"),
-    "liga": _resolve_repo(_BASE, "liga-pokemon-scanner", "liga-cards-scanner"),
-}
+REPOS = {src: _resolve_repo(*names) for src, names in _REPO_NAMES.items()}
+COMC_ERAS = ("recent", "middle", "vintage")   # eras do scanner-comc (config.VALID_ERAS)
 
 
 @dataclass
@@ -748,9 +854,9 @@ def latest_myp_output(repo: Path = REPOS["myp"]) -> Optional[Path]:
 
 
 def latest_comc_outputs(repo: Path = REPOS["comc"]) -> list[Path]:
-    """COMC mantém um *_latest.csv por era (recent/vintage); pega os não-vazios."""
+    """COMC mantém um *_latest.csv por era; pega os não-vazios."""
     out = []
-    for era in ("recent", "vintage"):
+    for era in COMC_ERAS:
         p = repo / "results" / f"comc_deals_{era}_latest.csv"
         if p.exists() and p.stat().st_size > 0:
             out.append(p)
@@ -766,7 +872,7 @@ def comc_run_summaries(repo: Path = REPOS["comc"]) -> dict[str, dict]:
     de "nunca rodou/sem output". Tolerante a JSON ilegível (era ignorada)."""
     import json
     out: dict[str, dict] = {}
-    for era in ("recent", "vintage"):
+    for era in COMC_ERAS:
         p = repo / "results" / f"comc_deals_{era}_latest.json"
         if not p.exists():
             continue
@@ -796,7 +902,7 @@ def read_myp(path: Path, fx_global: float) -> list[Deal]:
 def read_comc(path: Path, fx_global: float) -> list[Deal]:
     import pandas as pd
     try:
-        df = pd.read_csv(path)
+        df = pd.read_csv(path, dtype={"number": str})  # "012" e "161" nunca viram número
     except pd.errors.EmptyDataError as exc:
         raise SourceFormatError(f"{Path(path).name}: CSV do COMC vazio (sem cabeçalho).") from exc
     missing = _missing_columns(df.columns, COMC_REQUIRED)
