@@ -81,7 +81,7 @@ def test_scan_comc_no_coverage_status(tmp_path, monkeypatch):
     monkeypatch.setattr(run_integrated, "is_full", lambda s: False)
     monkeypatch.setattr(run_integrated, "latest_comc_outputs", lambda r: [])
 
-    def fake_step(name, cmd, cwd, t, log):
+    def fake_step(name, cmd, cwd, t, log, **k):
         log.write_text(NO_COVER)
         return "ok", "", 1.0
     monkeypatch.setattr(run_integrated, "_run_step", fake_step)

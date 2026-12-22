@@ -14,6 +14,8 @@ Cada fonte precisa do seu repositório, dependências e credenciais. Veja
 - Coleta nova por execução; falhas nunca reutilizam preços antigos.
 - TCGCSV padrão no CardTrader; estado e cache de preços isolados por execução.
 - Referências clicáveis, carta com número, dois links e todas as linhas em baldes.
+- Todas as raridades nas quatro fontes (`--chase-only` limita CT e COMC às mais procuradas, com a contagem do que saiu).
+- Aviso no topo da entrega quando há coleção nova fora da lista do integrado.
 - Comparação conservadora por set, número, variante, condição e idioma.
 - Status explícito de sucesso, parcial e falha; releitura histórica separada.
 - MYP com intervalo de 3 segundos entre consultas, configurável por `--myp-delay`.

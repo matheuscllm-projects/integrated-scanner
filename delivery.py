@@ -106,7 +106,7 @@ def build_markdown(deals: list[Deal],
                    min_margem_venda_pct: float = MIN_MARGEM_VENDA_PCT_DEFAULT,
                    notorious_only: bool = False,
                    title: str = "Scanner integrado de singles — entrega unificada",
-                   outcome: str = "") -> str:
+                   outcome: str = "", notice: str = "") -> str:
     lines: list[str] = [f"# {title}", ""]
 
     # ── Resumo por fonte ──────────────────────────────────────────────
@@ -123,6 +123,8 @@ def build_markdown(deals: list[Deal],
     lines.append("")
     if outcome:
         lines += [f"**{outcome}**", ""]
+    if notice:
+        lines += [_md_escape(notice), ""]
     lines.append(
         f"Corte aplicado: **margem bruta sobre a venda ≥ {min_margem_venda_pct:.0f}%** "
         f"(base = referência: (referência − compra) ÷ referência; zero taxas). "

@@ -471,6 +471,9 @@ def ct_row_to_deal(row: dict[str, Any], fx_global: float) -> Deal:
     versao = _clean_str(row.get("Alerta Versão"))
     if versao:
         deal.review_reasons.append(f"o preço pode ser de outra impressão da mesma carta: {versao}")
+    menor = _clean_str(row.get("Alerta Menor Anúncio"))
+    if menor:
+        deal.review_reasons.append(f"preço a validar: {menor}")
     if re.match(r"(?:TG|GG)\d", deal.numero, re.IGNORECASE):
         deal.review_reasons.append("número TG/GG (gallery): o CT não aprova pela referência, validar")
     elif re.match(r"\d+[A-Za-z]", deal.numero):
@@ -613,6 +616,12 @@ def myp_row_to_deal(row: dict[str, Any], fx_global: float) -> Deal:
             value = str(v).replace("⚠️", "").strip()
             deal.notas.append(f"alerta {label}: {value}")
             deal.review_reasons.append(f"{label}: {value}")
+    if _clean_str(row.get("⚠️ Possível Lixo")):
+        deal.review_reasons.append("preço a validar: oferta abaixo da metade da referência")
+    if _clean_str(row.get("⚠️ Ref Volátil")):
+        low = _num(row.get("TCG Low US$"))
+        deal.review_reasons.append("preço a validar: referência instável, o menor anúncio no TCGplayer "
+                                   + (f"(US$ {low:.2f}) " if low else "") + "está a mais de 2× dela")
     _flag_notorious(deal)
     _flag_missing_prices(deal)
     return deal

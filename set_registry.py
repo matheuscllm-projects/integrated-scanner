@@ -121,7 +121,17 @@ _REGISTRY: list[SetEntry] = [
     SetEntry("ASH", "Ascended Heroes",      "ME", None, "Ascended Heroes",  "asc", None),
     SetEntry("PFO", "Perfect Order",        "ME", None, "Perfect Order",    "por", None),
     SetEntry("CHR", "Chaos Rising",         "ME", None, "Chaos Rising",     "cri", None),
+    #   Fora do quick (que mantém o escopo do operador); entram por --sets. No MYP a
+    #   substring "Mega Evolution" também casa Phantasmal Flames e as promos da era.
+    #   Pitch Black: o CT ainda não tem o código dela com fonte de preço.
+    SetEntry("MEG", "Mega Evolution",       "ME", None, "Mega Evolution",    "meg", None),
+    SetEntry("PFL", "Phantasmal Flames",    "ME", None, "Phantasmal Flames", "pfl", None),
+    SetEntry("PBL", "Pitch Black",          "ME", None, "Pitch Black",       None, None),
 ]
+
+# Coleções que o aviso de lançamento (new_sets.py) não deve repetir: nome EXATO da tcgcsv,
+# ex.: "ME: 30th Celebration". Use quando a decisão for deixar o set de fora.
+IGNORED_NEW_SETS: frozenset[str] = frozenset()
 
 _BY_CANON: dict[str, SetEntry] = {e.canonical: e for e in _REGISTRY}
 

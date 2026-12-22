@@ -146,7 +146,7 @@ cd C:\Users\mathe\tcg\card-trader-scanner
 - [ ] **COMC + Liga**: rodar na sua máquina (headful) pra ter as 4 fontes no integrado.
 - [ ] *(opcional)* **Doc drift** no `myp-arbitrage-scanner/CLAUDE.md`: diz que o quick
       "commita `results/latest-quick.md`", mas o workflow sobe como **artifact** — corrigir.
-- [ ] *(opcional)* CardTrader **sem `--chase-only`** pra varredura ampla do catálogo.
+- [x] CardTrader e COMC **sem `--chase-only`** por padrão (22/12/2026).
 - [ ] *(do CLAUDE.md da Liga)* Issue **#17** (apagar 14 branches órfãs — manual);
       arquivar repo duplicado `liga-arbitrage-scanner`; corrigir README drift.
 

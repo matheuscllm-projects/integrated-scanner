@@ -164,6 +164,8 @@ def status() -> dict:
         "mode": store.get("mode", "unknown"),
         "diagnostic_limit": store.get("diagnostic_limit", 0),
         "myp_delay_s": store.get("myp_delay_s"),
+        "new_sets_notice": store.get("new_sets_notice", ""),
+        "chase_only": store.get("chase_only", False),
     }
 
 
@@ -231,6 +233,7 @@ class ScanRequest(BaseModel):
     collect_liga: bool = Field(False, description="dispara coleta Liga headful (cuidado)")
     allow_comc: bool = Field(False, description="permite COMC (HEADFUL — abre Chrome); opt-in obrigatório")
     notorious_only: bool = Field(False)
+    chase_only: bool = Field(False, description="CT e COMC só com raridades mais procuradas; padrão: todas")
 
 
 def _prune_jobs(keep: int = _MAX_JOBS) -> None:
@@ -256,6 +259,8 @@ def _run_scan_job(job_id: str, req: ScanRequest) -> None:
         cmd.append("--collect-liga")
     if req.notorious_only:
         cmd.append("--notorious-only")
+    if req.chase_only:
+        cmd.append("--chase-only")
     log_path = api_store.OUT_DIR / f"api_scan_{job_id}.log"
     log_path.parent.mkdir(parents=True, exist_ok=True)
     with _JOBS_LOCK:

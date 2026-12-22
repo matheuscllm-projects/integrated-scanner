@@ -54,7 +54,8 @@ from delivery import (MIN_MARGEM_VENDA_PCT_DEFAULT, SourceStatus, bucket_for,
                       build_cross_source_markdown, build_markdown,
                       filter_deals, write_xlsx)
 from cross_source import group_cross_source
-from set_registry import (UnknownSetError, is_full, resolve_scope, to_comc,
+from new_sets import fetch_groups, new_sets_notice
+from set_registry import (PROFILES, UnknownSetError, is_full, resolve_scope, to_comc,
                           to_ct_sets, to_liga_codes, to_liga_names,
                           to_myp_editions)
 from api_store import build_store, save_store
@@ -124,7 +125,7 @@ def source_timeout(source: str, scope: object, override: int | None = None) -> i
     elif source == "ct":
         # O CT dá até 8 min a cada set e só grava o XLSX no fim: um limite menor que a soma
         # mata o processo e perde TODAS as ofertas já lidas (14 sets não cabem em 45 min).
-        budget = max(budget, (len(to_ct_sets(scope)[0]) * 8 + 15) * 60)
+        budget = max(budget, (len(to_ct_sets(scope)[0]) * 8 + 30) * 60)
     elif source == "comc":
         budget = max(budget, sum(len(n) for _, n in to_comc(scope)[0]) * 5 * 60)
     elif source == "liga-collect":   # também só grava o CSV no fim
@@ -319,7 +320,32 @@ def _fresh(path: Path, since: float) -> Path | None:
     return path if path.exists() and path.stat().st_mtime >= since - CLOCK_SLACK_S else None
 
 
-def scan_ct(scope: object, stamp: str, timeout_s: int, provider: str = "tcgcsv") -> tuple[str, str, float, Path | None]:
+def _ct_chase_note(xlsx: Path | None) -> str:
+    """Quantas ofertas o --chase-only do CT descartou (aba Stats do XLSX)."""
+    stats: dict = {}
+    if xlsx is not None:
+        import pandas as pd
+        try:
+            sheet = pd.read_excel(xlsx, sheet_name="Stats").dropna()
+            stats = dict(zip(sheet.iloc[:, 0], sheet.iloc[:, 1]))
+        except Exception:   # é só um aviso: não pode derrubar uma planilha boa
+            pass
+    note = _chase_note(stats.get("skipped_non_chase"))
+    if stats.get("fora_das_procuradas"):   # CT de 22/12/2026 em diante cita as que passariam no corte
+        note += f"; passariam no corte do CT: {stats['fora_das_procuradas']}"
+    return note
+
+
+def _chase_note(count: object) -> str:
+    try:
+        n = f"{int(count)} anúncio(s)"
+    except (TypeError, ValueError):
+        n = "quantidade não informada de anúncios"
+    return f"só raridades mais procuradas (--chase-only): {n} de outras raridades ficaram de fora, com ou sem margem"
+
+
+def scan_ct(scope: object, stamp: str, timeout_s: int, provider: str = "tcgcsv",
+            chase_only: bool = False) -> tuple[str, str, float, Path | None]:
     repo = REPOS["ct"]
     out = repo / "outputs" / f"integrated_{stamp}.xlsx"
     cmd = [str(VENV_PY["ct"]), str(repo / "cardtrader_scanner.py")]
@@ -337,7 +363,9 @@ def scan_ct(scope: object, stamp: str, timeout_s: int, provider: str = "tcgcsv")
     # THRESHOLD EM FRAÇÃO (0.30 = 30%) — convenção do CT, não mudar!
     # Sem --validate-top: o CT confere o preço de checkout de TODAS as candidatas (padrão
     # dele desde o Lote 3). Com o teto de 30, da 31ª em diante nenhuma saía como limpa.
-    cmd += ["--threshold", "0.30", "--chase-only",
+    # --chase-only só a pedido: além das comuns, ele derruba raridades que o CT não mapeia
+    # como procuradas (Mega Attack, Black White, Shiny, Radiant Rare...), sem aviso.
+    cmd += ["--threshold", "0.30", *(["--chase-only"] if chase_only else []),
             "--max-consecutive-misses", "40", "--output", str(out),
             "--provider", provider, "--no-cache", "--state-dir", str(OUT_DIR / "state" / stamp / "ct")]
     t0 = time.time()
@@ -348,6 +376,8 @@ def scan_ct(scope: object, stamp: str, timeout_s: int, provider: str = "tcgcsv")
     fresh = _fresh(out, t0)
     if status == "parcial" and fresh is None:  # parcial sem XLSX deste run = sem dado
         status, detail = "falhou", f"{detail}; sem saída deste run"
+    if chase_only:
+        detail = "; ".join(filter(None, [detail, _ct_chase_note(fresh)]))
     return status, detail, dur, fresh
 
 
@@ -386,11 +416,12 @@ def scan_myp(scope: object, stamp: str, timeout_s: int, provider: str = "auto",
     return status, detail, dur, (out if out.exists() else None)
 
 
-def _comc_cmd(era: str, abbrevs: list[str] | None, max_run_s: int = 0) -> list[str]:
+def _comc_cmd(era: str, abbrevs: list[str] | None, max_run_s: int = 0,
+              chase_only: bool = False) -> list[str]:
     # `scan` é o único subcomando de varredura do CLI do COMC (não existe `targeted`,
     # --fetch-mode nem --no-sheets); --restart é aceita e ignorada. Ver test_comc_command.
     cmd = [str(VENV_PY["comc"]), "-m", "comc_scanner", "scan",
-           "--era", era, "--restart", "--chase-only",
+           "--era", era, "--restart", *(["--chase-only"] if chase_only else []),
            # Só carta solta NM: o padrão do COMC hoje é NM+LP+EX-NM e mais slabs.
            "--raw-only", "--conditions", "NM"]
     if abbrevs:  # allowlist do COMC: nomes/abrevs separados por vírgula
@@ -453,7 +484,8 @@ def _comc_no_coverage(log_path: Path) -> bool:
         return False
 
 
-def scan_comc(scope: object, stamp: str, timeout_s: int) -> tuple[str, str, float, list[Path]]:
+def scan_comc(scope: object, stamp: str, timeout_s: int,
+              chase_only: bool = False) -> tuple[str, str, float, list[Path]]:
     repo = REPOS["comc"]
     # O COMC scaneia por ERA mas aceita allowlist --sets DENTRO da era. Em modo
     # escopo, varremos só as eras necessárias filtrando pelos abbrevs pedidos
@@ -476,10 +508,12 @@ def scan_comc(scope: object, stamp: str, timeout_s: int) -> tuple[str, str, floa
     uncovered: list[str] = []
     max_run_s = max(60, int(timeout_s * 0.9)) if timeout_s > 120 else 0
     for era, abbrevs in era_groups:
-        cmd = _comc_cmd(era, abbrevs, max_run_s)
+        cmd = _comc_cmd(era, abbrevs, max_run_s, chase_only)
         era_start = time.time()
         status, detail, dur = _run_step(f"comc-{era}", cmd, repo, timeout_s,
-                                        LOG_DIR / f"comc_{era}_{stamp}.log")
+                                        LOG_DIR / f"comc_{era}_{stamp}.log",
+                                        # CHASE_ONLY=true no .env da COMC filtraria sem ninguém saber
+                                        env_extra={"CHASE_ONLY": "true" if chase_only else "false"})
         total_dur += dur
         if status == "ok" and _comc_no_coverage(LOG_DIR / f"comc_{era}_{stamp}.log"):
             uncovered.append(era)
@@ -490,7 +524,11 @@ def scan_comc(scope: object, stamp: str, timeout_s: int) -> tuple[str, str, floa
         if status != "ok" and _comc_cli_rejected(LOG_DIR / f"comc_{era}_{stamp}.log"):
             status, detail = "falhou", "falha operacional: comando COMC indisponível (CLI recusou a linha de comando)"
         sidecar = _fresh(repo / "results" / f"comc_deals_{era}_latest.json", era_start)
-        gaps = _comc_gaps(comc_run_summaries(repo).get(era, {}), abbrevs is not None) if sidecar else []
+        summary = comc_run_summaries(repo).get(era, {}) if sidecar else {}
+        gaps = _comc_gaps(summary, abbrevs is not None)
+        if chase_only:
+            funnel = summary.get("funnel")
+            details.append(f"{era}: " + _chase_note(funnel.get("skip_rarity", 0) if isinstance(funnel, dict) else None))
         if max_run_s and dur >= max_run_s and not any(COMC_GAPS["run_stopped_early"] in g for g in gaps):
             gaps.append(COMC_GAPS["run_stopped_early"])   # versão do COMC que para calada
         if status == "ok" and gaps:
@@ -641,6 +679,9 @@ def main() -> int:
                     help="corte unificado em percent de MARGEM SOBRE A VENDA ((ref − compra)/ref), nunca ROI; fontes preservam seus cortes próprios. Linhas abaixo do corte ficam no diagnóstico.")
     ap.add_argument("--notorious-only", action="store_true",
                     help="só cartas de Pokémon notórios (lista curada)")
+    ap.add_argument("--chase-only", action="store_true",
+                    help="CardTrader e COMC trazem só as raridades mais procuradas (o resumo diz "
+                         "quantas ficaram de fora). Padrão: todas, como MYP e Liga, que não têm esse filtro")
     ap.add_argument("--fx", type=float, default=None,
                     help="câmbio explícito para fontes sem FX próprio; padrão = consulta nova, nunca cotação antiga")
     ap.add_argument("--timeout", type=int, default=None,
@@ -699,6 +740,9 @@ def main() -> int:
     if args.skip_scan and args.collect_liga:
         print("[aviso] --collect-liga é IGNORADO em --skip-scan (a fase de scan "
               "não roda; nenhuma coleta é disparada).")
+    if args.skip_scan and args.chase_only:
+        print("[aviso] --chase-only é IGNORADO em --skip-scan (vale só para a coleta).")
+        args.chase_only = False
     # Mostrar o limite ampliado em escopos grandes.
     if not is_full(scope) and not args.skip_scan and not args.timeout \
             and len(scope) > len(resolve_scope("quick")):
@@ -724,12 +768,12 @@ def main() -> int:
         timeout_s = source_timeout(src, scope, args.timeout)
         try:
             if src == "ct":
-                st, det, dur, out = scan_ct(scope, stamp, timeout_s, args.ct_provider)
+                st, det, dur, out = scan_ct(scope, stamp, timeout_s, args.ct_provider, args.chase_only)
             elif src == "myp":
                 st, det, dur, out = scan_myp(scope, stamp, timeout_s, args.myp_provider,
                                             args.myp_max_products, args.myp_delay)
             elif src == "comc":
-                st, det, dur, out = scan_comc(scope, stamp, timeout_s)
+                st, det, dur, out = scan_comc(scope, stamp, timeout_s, args.chase_only)
             else:
                 st, det, dur, out = scan_liga(scope, stamp, timeout_s,
                                               collect=args.collect_liga, fx=fx_global)
@@ -846,8 +890,11 @@ def main() -> int:
     if args.myp_max_products:
         title += f" — DIAGNÓSTICO LIMITADO ({args.myp_max_products} produtos/edição MYP)"
     outcome = run_outcome(statuses)
+    # Escopo full varre o catálogo da própria fonte, não a lista do integrado: nada a avisar.
+    sets_notice = "" if args.skip_scan or is_full(scope) else new_sets_notice(
+        fetch_groups(), {e.canonical for e in scope} if scope_spec.strip().lower() in PROFILES else None)
     md = build_markdown(visible, statuses, fx_global, args.min_margin,
-                        args.notorious_only, title=title, outcome=outcome)
+                        args.notorious_only, title=title, outcome=outcome, notice=sets_notice)
     # Seção ADITIVA: a mesma carta em ≥2 fontes, preço lado a lado (não substitui
     # a tabela plana acima — regra do operador é mostrar TODOS os deals).
     cross = group_cross_source([d for d in visible if d.compra_brl > 0 and d.ref_brl > 0
@@ -866,7 +913,7 @@ def main() -> int:
                             notorious_only=args.notorious_only)
         store.update(run_status={0: "done", 1: "failed", 2: "partial"}[run_exit_code(statuses)],
                      mode="historical" if args.skip_scan else "scan",
-                     run_note=outcome,
+                     run_note=outcome, new_sets_notice=sets_notice, chase_only=args.chase_only,
                      diagnostic_limit=args.myp_max_products, myp_delay_s=args.myp_delay)
         if args.skip_scan:
             store_path = OUT_DIR / f"historical_store_{stamp}.json"

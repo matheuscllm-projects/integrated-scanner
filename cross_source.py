@@ -200,7 +200,8 @@ def _build_set_lookups():
         if e.myp:
             myp_subs.append((e.myp.lower(), e.canonical))
     # substrings MYP mais longas primeiro (evita "151" casar antes de algo maior)
-    myp_subs.sort(key=lambda t: len(t[0]), reverse=True)
+    # e "Mega Evolution" por último: é também o nome da ERA, que aparece no título de outros sets
+    myp_subs.sort(key=lambda t: (t[0] == "mega evolution", -len(t[0])))
     return by_name, by_ct, by_liga, by_canon, by_comc, myp_subs
 
 
@@ -247,8 +248,11 @@ def canonical_set_of(deal: Deal) -> Optional[str]:
     if "myp" in fonte:
         # set_name do MYP = título EN ("SV08: Surging Sparks") → substring tunada
         low = raw.lower()
+        if re.search(r"\bpromos?\b|\benerg", low):
+            return None   # "Mega Evolution Black Star Promos" não é o set Mega Evolution
         for sub, canon in _MYP_SUBS:
-            if sub in low:
+            # o nome da era só vale no fim do título: "Mega Evolution: <set novo>" não é o set base
+            if low.endswith(sub) if sub == "mega evolution" else sub in low:
                 return canon
     if "card" in fonte or fonte == "ct":
         if raw.lower() in _BY_CT:
