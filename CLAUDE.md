@@ -43,6 +43,8 @@ uma entrada de edição; os filtros EN/NM continuam responsabilidade da fonte.
 O registry tem 28 entradas; `/sets` mostra a cobertura por fonte. Mega Evolution (`MEG`),
 Phantasmal Flames (`PFL`) e Pitch Black (`PBL`) entram só por `--sets`; o CT ainda não tem Pitch Black
 e, no MYP, `MEG` também traz as outras edições com "Mega Evolution" no título.
+A Liga precisa estar na versão de 22/12/2026 ou mais nova (PR 65): o integrado pede o preço da versão da carta
+(`LIGA_TCG_SOURCE=tcgplayer`) e coleções que a versão antiga recusa.
 Cada busca `quick`, `group2` ou `--sets` confere a lista pública da tcgcsv (`new_sets.py`) e avisa no topo
 da entrega se há coleção lançada nos últimos 18 meses fora do registry. Para deixar uma de fora de
 propósito, ponha o nome exato em `IGNORED_NEW_SETS`.

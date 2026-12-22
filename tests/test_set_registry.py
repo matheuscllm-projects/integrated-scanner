@@ -3,7 +3,7 @@
 Trava o contrato que a varredura coordenada depende:
   - o profile "quick" reproduz BYTE A BYTE as listas hardcoded antigas (CT/MYP)
     — garantia de não-regressão pros 29 testes e pra memória do operador;
-  - era ME (ASH/PFO/CHR) vai ao MYP e ao CT; Liga/COMC pulam, marcadas em "skipped";
+  - era ME (ASH/PFO/CHR) vai ao MYP, ao CT e à Liga; COMC pula, marcada em "skipped";
   - tradutores devolvem a convenção certa de cada fonte (CT minúsculo, MYP
     substring exata, Liga código, COMC (era, allowlist));
   - escopo livre é case-insensitive, dedupa e rejeita código desconhecido.
@@ -41,13 +41,13 @@ def test_quick_reproduces_legacy_myp_byte_for_byte():
     assert skipped == []  # MYP cobre tudo do quick (inclusive ME)
 
 
-def test_me_covered_by_myp_and_ct_skipped_from_liga_comc_with_note():
+def test_me_covered_by_myp_ct_and_liga_skipped_from_comc_with_note():
     scope = resolve_scope("ASH,PFO,CHR")  # só era ME
     ct, ct_sk = to_ct_sets(scope)
     liga, liga_sk = to_liga_codes(scope)
     comc, comc_sk = to_comc(scope)
     assert ct == ME_CT and ct_sk == []
-    assert liga == [] and set(liga_sk) == {"ASH", "PFO", "CHR"}
+    assert liga == ["ASC", "POR", "CRI"] and liga_sk == []
     assert comc == [] and set(comc_sk) == {"ASH", "PFO", "CHR"}
     # MYP cobre ME
     myp, myp_sk = to_myp_editions(scope)

@@ -29,8 +29,9 @@ As 4 convenções de nomenclatura de set (verificadas no código de cada repo):
 Era Mega Evolution (ASH/PFO/CHR) é caso especial e DELIBERADO:
   - Não tem código oficial consolidado como os SV → usamos rótulos INTERNOS
     (ASH/PFO/CHR) como chave canônica (documentado, não é "código oficial").
-  - Liga e COMC NÃO cobrem ME (sem entrada no ED_SETS da Liga / sem slug no
-    comc_set_slugs.json) → liga=None, comc=None.
+  - COMC NÃO cobre ME (sem slug no comc_set_slugs.json) → comc=None.
+  - Liga cobre desde 2026-12-22 (set_catalog.py de lá). Só o código CRI foi visto ao vivo;
+    os outros são os oficiais da carta, e a Liga avisa quando usa um não confirmado.
   - CT cobre desde 2026-12-22. Antes ficava de fora porque a pokemontcg.io não tem
     preço real na era ME; o padrão do CT hoje é a tcgcsv, que tem os três sets
     (grupos 24541, 24587 e 24655 no mapa do CT). Com `--ct-provider pokemontcg` a
@@ -88,8 +89,8 @@ _REGISTRY: list[SetEntry] = [
     SetEntry("OBF", "Obsidian Flames",      "SV", "OBF", "Obsidian Flames", "obf", (COMC_ERA_RECENT, "OBF")),
     SetEntry("PAL", "Paldea Evolved",       "SV", "PAL", "Paldea Evolved",  "pal", (COMC_ERA_RECENT, "PAL")),
     # CT /expansions verified 2026-09-06; MYP group 2 substrings.
-    SetEntry("BLK", "Black Bolt", "SV", None, "Black Bolt", "blk", None),
-    SetEntry("WHT", "White Flare", "SV", None, "White Flare", "wht", None),
+    SetEntry("BLK", "Black Bolt", "SV", "BLK", "Black Bolt", "blk", None),
+    SetEntry("WHT", "White Flare", "SV", "WHT", "White Flare", "wht", None),
     SetEntry("BRS", "Brilliant Stars", "SWSH", "BRS", "Brilliant Stars", "brs",
              (COMC_ERA_RECENT, "Brilliant Stars", "Brilliant Stars Trainer Gallery")),
     SetEntry("FST", "Fusion Strike", "SWSH", "FST", "Fusion Strike", "fst",
@@ -103,7 +104,7 @@ _REGISTRY: list[SetEntry] = [
     #   COMC: comc_set_slugs.json tem os SWSH validados desde 2026-09-02. O allowlist é
     #   por NOME (o código da tcgcsv é "SWSH12", não "SIT"); a Trainer/Galarian Gallery é
     #   um set à parte lá, por isso entra como subset. O caminho de Silver Tempest lá aponta
-    #   para a galeria (a corrigir na COMC): até lá o set sai como "caminho errado". BLK/WHT seguem sem caminho na COMC/Liga.
+    #   para a galeria (a corrigir na COMC): até lá o set sai como "caminho errado". BLK/WHT seguem sem caminho na COMC.
     #   MYP: nome canônico EN (mesmo padrão das entradas SV). Subtítulos ÚNICOS →
     #   substring errada = NO-OP inofensivo (casa 0 edições), NUNCA escaneia set
     #   errado (≠ "Scarlet & Violet" base, que colidiria com todos os SV — por isso
@@ -117,16 +118,17 @@ _REGISTRY: list[SetEntry] = [
              (COMC_ERA_RECENT, "Crown Zenith", "Crown Zenith Galarian Gallery")),
     SetEntry("ASR", "Astral Radiance",      "SWSH", "ASR", "Astral Radiance", "astr",
              (COMC_ERA_RECENT, "Astral Radiance", "Astral Radiance Trainer Gallery")),
-    # ── Mega Evolution (MYP e CT; Liga/COMC = None, ver docstring) ─────────────
-    SetEntry("ASH", "Ascended Heroes",      "ME", None, "Ascended Heroes",  "asc", None),
-    SetEntry("PFO", "Perfect Order",        "ME", None, "Perfect Order",    "por", None),
-    SetEntry("CHR", "Chaos Rising",         "ME", None, "Chaos Rising",     "cri", None),
+    # ── Mega Evolution (MYP, CT e Liga; COMC = None, ver docstring) ────────────
+    SetEntry("ASH", "Ascended Heroes",      "ME", "ASC", "Ascended Heroes",  "asc", None),
+    SetEntry("PFO", "Perfect Order",        "ME", "POR", "Perfect Order",    "por", None),
+    SetEntry("CHR", "Chaos Rising",         "ME", "CRI", "Chaos Rising",     "cri", None),
     #   Fora do quick (que mantém o escopo do operador); entram por --sets. No MYP a
     #   substring "Mega Evolution" também casa Phantasmal Flames e as promos da era.
-    #   Pitch Black: o CT ainda não tem o código dela com fonte de preço.
-    SetEntry("MEG", "Mega Evolution",       "ME", None, "Mega Evolution",    "meg", None),
-    SetEntry("PFL", "Phantasmal Flames",    "ME", None, "Phantasmal Flames", "pfl", None),
-    SetEntry("PBL", "Pitch Black",          "ME", None, "Pitch Black",       None, None),
+    #   Pitch Black: o CT ainda não tem o código dela com fonte de preço; a Liga também não
+    #   tem o código e procura pelo nome.
+    SetEntry("MEG", "Mega Evolution",       "ME", "MEG", "Mega Evolution",    "meg", None),
+    SetEntry("PFL", "Phantasmal Flames",    "ME", "PFL", "Phantasmal Flames", "pfl", None),
+    SetEntry("PBL", "Pitch Black",          "ME", "Pitch Black", "Pitch Black",       None, None),
 ]
 
 # Coleções que o aviso de lançamento (new_sets.py) não deve repetir: nome EXATO da tcgcsv,

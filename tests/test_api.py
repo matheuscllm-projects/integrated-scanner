@@ -72,10 +72,10 @@ def test_sets_catalog(client):
     canon = {s["canonical"]: s for s in body["sets"]}
     assert canon["PRE"]["sources"]["ct"] == "pre"
     assert canon["PRE"]["sources"]["myp"] == "Prismatic"
-    # ME: só MYP e CT
-    assert canon["ASH"]["sources"]["liga"] is None
+    # ME: tudo menos COMC
+    assert canon["ASH"]["sources"]["liga"] == "ASC"
     assert canon["ASH"]["sources"]["comc"] is None
-    assert sorted(canon["ASH"]["covered_by"]) == ["ct", "myp"]
+    assert sorted(canon["ASH"]["covered_by"]) == ["ct", "liga", "myp"]
 
 
 def test_deals_no_store_404(client, monkeypatch):

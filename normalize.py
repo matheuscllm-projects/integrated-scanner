@@ -772,10 +772,19 @@ def liga_row_to_deal(row: dict[str, Any], fx_global: float) -> Deal:
     deal.variant = _clean_str(row.get("variant"))
     deal.validation_status = _clean_str(row.get("status"))
     deal.price_source = _clean_str(row.get("price_source"))
-    if not deal.price_source:
+    if deal.price_source in ("tcgcsv", "pokemontcg"):
+        deal.price_status = "real"   # Liga de 22/12/2026 em diante: preço da versão da carta
+        if deal.price_source == "pokemontcg":
+            deal.variant = ""   # é a versão do PREÇO, não a do anúncio: não serve para casar entre lojas
+            deal.notas.append("Liga usou a fonte reserva: preço da versão mais barata da carta")
+    else:
         deal.review_reasons.append("Liga não informa a fonte nem o acabamento da referência")
+    if _clean_str(row.get("finish")):
+        deal.notas.append(f"versão anunciada na Liga: {_clean_str(row['finish'])}")
     score_match = row.get("match_score")
-    if score_match is not None and _num(score_match) < 1.0:
+    if _clean_str(row.get("match_note")):
+        deal.review_reasons.append(f"Liga pede conferência: {_clean_str(row['match_note'])}")
+    elif score_match is not None and _num(score_match) < 1.0:
         # mesmo crivo do report da Liga: abaixo de 1.0 a referência pode ser de outra versão
         deal.review_reasons.append(f"match aproximado na Liga ({_num(score_match):.2f}): "
                                    "referência pode ser de outra versão da carta")

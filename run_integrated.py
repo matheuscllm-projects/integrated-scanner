@@ -573,7 +573,7 @@ def collect_liga(scope: object, stamp: str) -> tuple[str, str]:
         return "pulado (coleta)", "--collect-liga não se aplica a full (coleta ao vivo do catálogo inteiro é inviável)"
     liga_codes, _ = to_liga_codes(scope)
     if not liga_codes:
-        return "pulado (escopo)", "nenhum set do escopo existe na Liga (ex.: era ME)"
+        return "pulado (escopo)", "nenhum set do escopo existe na Liga"
     cmd = [str(VENV_PY["liga"]), str(repo / "src" / "collect_liga_live.py"),
            "--sets", *liga_codes, "--no-report"]
     print("[liga-collect] ATENÇÃO: coleta ao vivo HEADFUL — abre janela do Chrome "
@@ -600,6 +600,20 @@ def _liga_csv_notes(csv_path: Path) -> str:
         return " ".join(str(n) for n in json.loads(side.read_text(encoding="utf-8")).get("notes") or [])
     except (OSError, ValueError, AttributeError, TypeError):
         return "status da coleta da Liga ilegível"
+
+
+LIGA_STALE_PRICES = "está parada desde"
+# Avisos que não significam carta por ler: não rebaixam a coleta para "parcial".
+_LIGA_INFO_NOTE = re.compile(r"cole[çc][ãa]o nova|edi[çc][ãa]o nova|ainda n[ãa]o confirmado", re.IGNORECASE)
+
+
+def _liga_report_notes(log_path: Path) -> list[str]:
+    """Ressalvas ("> ⚠️ ...") que o relatório da Liga imprime: o JSON dela só traz as linhas."""
+    try:
+        text = log_path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return []
+    return [m.strip() for m in re.findall(r"^> ⚠️ (.+)$", text, re.MULTILINE)]
 
 
 def scan_liga(scope: object, stamp: str, timeout_s: int, collect: bool = False,
@@ -635,16 +649,23 @@ def scan_liga(scope: object, stamp: str, timeout_s: int, collect: bool = False,
     wanted = [] if is_full(scope) else to_liga_names(scope)
     coverage = "" if collect else _liga_coverage_note(csv_real, wanted)
     cmd = [str(VENV_PY["liga"]), str(repo / "src" / "main.py")]
+    log_path = LOG_DIR / f"liga_{stamp}.log"
     status, detail, dur = _run_step(
-        "liga", cmd, repo, timeout_s, LOG_DIR / f"liga_{stamp}.log",
+        "liga", cmd, repo, timeout_s, log_path,
         # Sem LIGA_USD_BRL_RATE a Liga usa R$5,20 FIXO e todas as margens saem erradas:
         # vai o câmbio desta execução (ou "auto", a cotação do dia que ela mesma busca).
-        env_extra={"LIGA_OFFERS_SOURCE": "csv", "LIGA_TCG_SOURCE": "pokemontcg",
+        env_extra={"LIGA_OFFERS_SOURCE": "csv", "LIGA_TCG_SOURCE": "tcgplayer",   # preço da versão certa da carta
                    "LIGA_OFFERS_CSV": str(csv_real),
                    "LIGA_USD_BRL_RATE": f"{fx:.4f}" if fx > 0 else "auto"})
-    unread = _liga_csv_notes(csv_real)
+    # O relatório repete as ressalvas da coleta e acrescenta as do preço.
+    notes = _liga_report_notes(log_path)
+    unread = [n for n in notes if not _LIGA_INFO_NOTE.search(n)]
+    if not notes and _liga_csv_notes(csv_real):
+        notes = unread = [_liga_csv_notes(csv_real)]
+    if notes:
+        detail = " ".join(filter(None, [*notes, detail]))
     if status == "ok" and unread:
-        status, detail = "parcial", "; ".join(filter(None, [unread, detail]))
+        status = "parcial"
     for extra in (collect_note, coverage, stale):  # avisos — nunca bloqueiam o run
         if extra:
             detail = f"{extra}; {detail}" if detail else extra
@@ -868,6 +889,9 @@ def main() -> int:
                 new_status, note = assess_coverage(status_obj.status, src_deals)
                 status_obj.status = new_status
                 status_obj.detail = "; ".join(filter(None, [status_obj.detail, note]))
+            if src == "liga" and LIGA_STALE_PRICES in status_obj.detail:
+                for deal in src_deals:
+                    deal.review_reasons.append("tabela de preços do TCGplayer parada há mais de 3 dias")
             unchecked = sum(COMC_UNCHECKED in d.notas for d in src_deals)
             if unchecked:
                 status_obj.detail = "; ".join(filter(None, [

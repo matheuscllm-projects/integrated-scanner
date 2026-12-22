@@ -12,7 +12,7 @@ from cross_source import canonical_set_of, group_cross_source
 from delivery import bucket_for
 from normalize import (REPOS, Deal, comc_row_to_deal, ct_row_to_deal, liga_row_to_deal,
                        myp_row_to_deal, read_comc, read_ct)
-from set_registry import entries, resolve_scope, to_comc, to_ct_sets, to_liga_codes
+from set_registry import SetEntry, entries, resolve_scope, to_comc, to_ct_sets, to_liga_codes
 
 LIMPO, VALIDAR = "Deals limpos — referência real", "Validar manualmente"
 REJEITADO = "Rejeitados / sem referência"
@@ -152,23 +152,22 @@ def test_liga_number_and_match_score_are_used():
 
 
 def test_every_liga_code_is_accepted_by_the_liga_collector():
-    """Um código recusado derruba a coleta do escopo INTEIRO (era o caso de SIT="STB")."""
-    if not (REPOS["liga"] / "src" / "collectors" / "liga_live.py").exists():
-        pytest.skip("scanner da Liga não está neste ambiente")
+    """Código fora do catálogo da Liga derruba a coleta do escopo INTEIRO."""
+    f = REPOS["liga"] / "src" / "collectors" / "set_catalog.py"
+    if not f.exists():
+        pytest.skip("repo da Liga ausente ou anterior a 22/12/2026")
     import re
-    text = (REPOS["liga"] / "src" / "collectors" / "liga_live.py").read_text(encoding="utf-8")
-    block = text[text.index("ED_SETS: dict"):]
-    known = dict(re.findall(r'"(\w+)":\s*"([^"]+)"', block[:block.index("\n}")]))
-    from set_registry import entries
+    found = re.findall(r'_(?:live|official)\((None|"[^"]+"), "([^"]+)"', f.read_text(encoding="utf-8"))
+    names = {(name if code == "None" else code.strip('"')): name for code, name in found}
     for e in entries():
         if e.liga:
-            assert known.get(e.liga) == e.name, e.canonical
+            assert names.get(e.liga) == e.name, e.canonical
 
 
 def test_group2_swsh_covered_by_liga_and_comc():
     codes, skipped = to_liga_codes(resolve_scope("group2"))
-    assert {"SIT", "CRZ", "LOR", "ASR", "BRS", "FST", "EVS"} <= set(codes)
-    assert skipped == ["BLK", "WHT"]
+    assert {"SIT", "CRZ", "LOR", "ASR", "BRS", "FST", "EVS", "BLK", "WHT"} <= set(codes)
+    assert skipped == []
     groups, skipped = to_comc(resolve_scope("group2"))
     assert skipped == ["BLK", "WHT"]
     assert "Silver Tempest" in groups[0][1] and "Silver Tempest Trainer Gallery" in groups[0][1]
@@ -268,7 +267,7 @@ def test_myp_cheaper_offer_in_other_finish_is_told():
 
 def test_liga_collection_limit_grows_with_the_scope():
     assert run_integrated.source_timeout("liga-collect", resolve_scope("PRE")) == run_integrated.LIGA_COLLECT_TIMEOUT
-    assert run_integrated.source_timeout("liga-collect", resolve_scope("group2")) == 12 * 15 * 60
+    assert run_integrated.source_timeout("liga-collect", resolve_scope("group2")) == 14 * 15 * 60
 
 
 def test_ct_heuristic_score_is_read_from_its_current_column():
@@ -362,7 +361,8 @@ def test_liga_blocked_collection_is_failure_not_partial(tmp_path, monkeypatch):
 
 
 def test_liga_without_covered_set_is_out_of_scope():
-    assert run_integrated.collect_liga(resolve_scope("ASH"), "t")[0] == "pulado (escopo)"
+    no_liga = [SetEntry("XXX", "Fora da Liga", "ME", None, None, None, None)]
+    assert run_integrated.collect_liga(no_liga, "t")[0] == "pulado (escopo)"
 
 
 def test_myp_exit0_with_gaps_is_partial_with_the_reason(tmp_path, monkeypatch):
