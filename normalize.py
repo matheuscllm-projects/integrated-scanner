@@ -468,11 +468,17 @@ def ct_row_to_deal(row: dict[str, Any], fx_global: float) -> Deal:
     alerta = _clean_str(row.get("Alerta Descrição"))
     if alerta:
         deal.review_reasons.append(f"a descrição do vendedor contradiz a oferta: {alerta}")
+    versao = _clean_str(row.get("Alerta Versão"))
+    if versao:
+        deal.review_reasons.append(f"o preço pode ser de outra impressão da mesma carta: {versao}")
     if re.match(r"(?:TG|GG)\d", deal.numero, re.IGNORECASE):
         deal.review_reasons.append("número TG/GG (gallery): o CT não aprova pela referência, validar")
     elif re.match(r"\d+[A-Za-z]", deal.numero):
         deal.review_reasons.append(f"número {deal.numero} com letra (promo/League): referência pode ser da versão comum")
-    if deal.validation_status not in {"VALIDATED_REAL", "VALIDATED_MARKUP"}:
+    if deal.validation_status == "OUTRO_ANUNCIO":
+        deal.review_reasons.append("o preço conferido é de outro anúncio do mesmo vendedor, bem abaixo do visto "
+                                   "no scan: conferir se é a mesma carta")
+    elif deal.validation_status not in {"VALIDATED_REAL", "VALIDATED_MARKUP"}:
         deal.review_reasons.append("oferta CT sem validação atual: " + (deal.validation_status or "não informada"))
     elif live <= 0:  # VALIDATED_* sem LIVE (ex.: API mudou): nunca presumir o raw como checkout
         deal.review_reasons.append("preço de checkout não validado (LIVE ausente)")

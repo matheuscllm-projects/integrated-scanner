@@ -31,11 +31,11 @@ Era Mega Evolution (ASH/PFO/CHR) é caso especial e DELIBERADO:
     (ASH/PFO/CHR) como chave canônica (documentado, não é "código oficial").
   - Liga e COMC NÃO cobrem ME (sem entrada no ED_SETS da Liga / sem slug no
     comc_set_slugs.json) → liga=None, comc=None.
-  - pokemontcg.io tem 0% de preço TCG REAL na era ME (medido — `me*` retorna 200
-    mas sem `prices`); como TANTO o CT quanto o MYP usam essa fonte de preço, o
-    CT também só pegaria fallback estat lá. Hoje o quick do CT já NÃO varre ME
-    (só o MYP varre, e o operador pediu ME no MYP). Então ME = **só MYP**:
-    ct=None pros sets ME. Eles pulam CT/Liga/COMC COM NOTA no status (honesto).
+  - CT cobre desde 2026-12-22. Antes ficava de fora porque a pokemontcg.io não tem
+    preço real na era ME; o padrão do CT hoje é a tcgcsv, que tem os três sets
+    (grupos 24541, 24587 e 24655 no mapa do CT). Com `--ct-provider pokemontcg` a
+    falta de preço volta. Para tirar um set do CT, troque o código dele por None na
+    seção "Mega Evolution" abaixo: ele volta a ser pulado COM NOTA no status.
 
 Tudo aqui é FUNÇÃO PURA (sem rede, sem subprocess) → testável offline.
 NÃO toca em threshold, FX, nem edita os repos-fonte (o integrado é orquestrador).
@@ -117,10 +117,10 @@ _REGISTRY: list[SetEntry] = [
              (COMC_ERA_RECENT, "Crown Zenith", "Crown Zenith Galarian Gallery")),
     SetEntry("ASR", "Astral Radiance",      "SWSH", "ASR", "Astral Radiance", "astr",
              (COMC_ERA_RECENT, "Astral Radiance", "Astral Radiance Trainer Gallery")),
-    # ── Mega Evolution (SÓ MYP — ver docstring; Liga/CT/COMC = None) ───────────
-    SetEntry("ASH", "Ascended Heroes",      "ME", None, "Ascended Heroes",  None, None),
-    SetEntry("PFO", "Perfect Order",        "ME", None, "Perfect Order",    None, None),
-    SetEntry("CHR", "Chaos Rising",         "ME", None, "Chaos Rising",     None, None),
+    # ── Mega Evolution (MYP e CT; Liga/COMC = None, ver docstring) ─────────────
+    SetEntry("ASH", "Ascended Heroes",      "ME", None, "Ascended Heroes",  "asc", None),
+    SetEntry("PFO", "Perfect Order",        "ME", None, "Perfect Order",    "por", None),
+    SetEntry("CHR", "Chaos Rising",         "ME", None, "Chaos Rising",     "cri", None),
 ]
 
 _BY_CANON: dict[str, SetEntry] = {e.canonical: e for e in _REGISTRY}

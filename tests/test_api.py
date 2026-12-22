@@ -34,7 +34,7 @@ def _sample_store() -> dict:
     statuses = [
         SourceStatus(source="MYP", status="ok", deals_raw=2, deals_kept=2),
         SourceStatus(source="CT", status="ok", deals_raw=1, deals_kept=1,
-                     detail="sets fora do escopo desta fonte (CT não cobre): ASH"),
+                     detail="sets fora do escopo desta fonte (CT não cobre): XYZ"),
     ]
     return api_store.build_store(deals, statuses, scope=["TWM", "JTG", "SFA"],
                                  fx=5.20, min_margin=30.0, stamp="TEST_STAMP")
@@ -72,10 +72,10 @@ def test_sets_catalog(client):
     canon = {s["canonical"]: s for s in body["sets"]}
     assert canon["PRE"]["sources"]["ct"] == "pre"
     assert canon["PRE"]["sources"]["myp"] == "Prismatic"
-    # ME só no MYP
+    # ME: só MYP e CT
     assert canon["ASH"]["sources"]["liga"] is None
     assert canon["ASH"]["sources"]["comc"] is None
-    assert canon["ASH"]["covered_by"] == ["myp"]
+    assert sorted(canon["ASH"]["covered_by"]) == ["ct", "myp"]
 
 
 def test_deals_no_store_404(client, monkeypatch):

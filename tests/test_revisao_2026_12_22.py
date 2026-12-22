@@ -12,7 +12,7 @@ from cross_source import canonical_set_of, group_cross_source
 from delivery import bucket_for
 from normalize import (REPOS, Deal, comc_row_to_deal, ct_row_to_deal, liga_row_to_deal,
                        myp_row_to_deal, read_comc, read_ct)
-from set_registry import resolve_scope, to_comc, to_liga_codes
+from set_registry import entries, resolve_scope, to_comc, to_ct_sets, to_liga_codes
 
 LIMPO, VALIDAR = "Deals limpos — referência real", "Validar manualmente"
 REJEITADO = "Rejeitados / sem referência"
@@ -182,7 +182,8 @@ def test_comc_names_exist_in_the_comc_catalog():
     import re
     norm = lambda s: re.sub(r"[^a-z0-9]+", " ", re.sub(r"^[a-z0-9]{2,6}:\s*", "", s.lower())).strip()
     known = {norm(k) for k, v in json.loads(f.read_text(encoding="utf-8")).items()
-             if isinstance(v, dict) and v.get("validated") and v.get("slug")}
+             if isinstance(v, dict) and v.get("slug")
+             and (v.get("validated") or v.get("provisional"))}   # mesma regra do is_scannable do COMC
     from set_registry import entries
     for e in entries():
         if e.comc and e.era == "SWSH":
@@ -280,6 +281,23 @@ def test_ct_seller_description_alert_needs_validation():
     d = ct_row_to_deal(dict(CT, **{"Alerta Descrição": "LP"}), 5.0)
     assert bucket_for(d) == VALIDAR and any("LP" in r for r in d.review_reasons)
     assert bucket_for(ct_row_to_deal(dict(CT, **{"Alerta Descrição": float("nan")}), 5.0)) == LIMPO
+
+
+def test_ct_version_alert_and_other_listing_need_validation():
+    d = ct_row_to_deal(dict(CT, **{"Alerta Versão": "impressão Staff só na oferta"}), 5.0)
+    assert bucket_for(d) == VALIDAR and any("Staff" in r for r in d.review_reasons)
+    d = ct_row_to_deal(dict(CT, **{"Validation Status": "OUTRO_ANUNCIO"}), 5.0)
+    assert bucket_for(d) == VALIDAR and any("outro anúncio" in r for r in d.review_reasons)
+
+
+def test_every_ct_code_has_a_price_reference_in_the_ct_scanner():
+    src = REPOS["ct"] / "cardtrader_scanner.py"
+    if not src.exists():
+        pytest.skip("repo do CT ausente")
+    text = src.read_text(encoding="utf-8")
+    block = text.split("CT_SET_TO_TCGCSV_GROUP_IDS", 1)[1].split("\n}", 1)[0]
+    missing = [c for c in to_ct_sets(entries())[0] if f'"{c}":' not in block]
+    assert missing == []
 
 
 def test_ct_validates_every_candidate(monkeypatch, tmp_path):

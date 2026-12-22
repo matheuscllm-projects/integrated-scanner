@@ -323,9 +323,9 @@ def scan_ct(scope: object, stamp: str, timeout_s: int, provider: str = "tcgcsv")
         cmd += ["--all-sets"]
     else:
         ct_sets, skipped = to_ct_sets(scope)
-        if not ct_sets:  # escopo só tem sets que o CT não cobre (ex.: só ME)
+        if not ct_sets:  # escopo só tem sets que o CT não cobre
             return ("pulado (escopo)",
-                    _skip_note(skipped, "CT não cobre — ex.: era ME sem preço TCG real"),
+                    _skip_note(skipped, "CT não cobre"),
                     0.0, None)
         cmd += ["--sets", *ct_sets]
         note = _skip_note(skipped, "CT não cobre")

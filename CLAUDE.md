@@ -33,7 +33,8 @@ python run_integrated.py --sets PAF --myp-max-products 5 --timeout 600
 
 O último comando é um **diagnóstico limitado**, identificado no título e na API.
 `--myp-max-products` limita cada edição MYP; não limita o catálogo CardTrader.
-`quick` mantém o escopo histórico; `full` pode levar horas.
+`quick` mantém o escopo histórico (desde 22/12/2026 o CardTrader também cobre os 3 sets
+Mega Evolution; para tirar um, `ct=None` na linha dele em `set_registry.py`); `full` pode levar horas.
 `group2` cobre as 14 coleções escolhidas pelo operador: Paldean Fates,
 Paradox Rift, Obsidian Flames, 151, Paldea Evolved, Black Bolt, White Flare,
 Crown Zenith, Silver Tempest, Lost Origin, Astral Radiance, Brilliant Stars,
