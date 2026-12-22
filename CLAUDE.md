@@ -40,7 +40,14 @@ Paradox Rift, Obsidian Flames, 151, Paldea Evolved, Black Bolt, White Flare,
 Crown Zenith, Silver Tempest, Lost Origin, Astral Radiance, Brilliant Stars,
 Fusion Strike e Evolving Skies. Substrings MYP podem corresponder a mais de
 uma entrada de edição; os filtros EN/NM continuam responsabilidade da fonte.
-O registry tem 25 entradas; `/sets` mostra a cobertura por fonte.
+O registry tem 28 entradas; `/sets` mostra a cobertura por fonte. Mega Evolution (`MEG`),
+Phantasmal Flames (`PFL`) e Pitch Black (`PBL`) entram só por `--sets`; o CT ainda não tem Pitch Black
+e, no MYP, `MEG` também traz as outras edições com "Mega Evolution" no título.
+Cada busca `quick`, `group2` ou `--sets` confere a lista pública da tcgcsv (`new_sets.py`) e avisa no topo
+da entrega se há coleção lançada nos últimos 18 meses fora do registry. Para deixar uma de fora de
+propósito, ponha o nome exato em `IGNORED_NEW_SETS`.
+CT e COMC trazem todas as raridades, como MYP e Liga; `--chase-only` volta ao filtro das mais procuradas
+e o resumo diz quantas ofertas ficaram de fora.
 CT `obf`, `pal`, `blk`, `wht`, `brs`, `fst`, `evs` foram verificados na API
 `/expansions` em 06/09/2026. Fontes sem mapeamento são puladas explicitamente.
 
@@ -53,7 +60,7 @@ O integrado passa `--delay 3.0` ao MYP para reduzir a frequência de consultas;
 `--myp-delay <segundos>` permite configurar um intervalo positivo e finito.
 `Retry-After` continua sendo respeitado. O orçamento MYP para um escopo finito
 é o maior entre duas horas e 30 minutos por filtro de edição: Grupo 2 recebe
-sete horas. CT (8 min por set + 15), COMC (5 min por set) e a coleta da Liga (15 min por
+sete horas. CT (8 min por set + 30), COMC (5 min por set) e a coleta da Liga (15 min por
 set) também crescem com o escopo. Isso é limite de execução, não previsão de duração. `--timeout`
 explícito prevalece, inclusive quando o operador precisa de um limite maior.
 O MYP atualizado salva progresso a cada dez produtos e ao receber falha persistente,
