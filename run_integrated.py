@@ -309,9 +309,14 @@ CT_EXIT: dict[int, tuple[str, str]] = {
 }
 
 
+# No Windows a hora do arquivo anda em passos de ~16 ms e pode sair um pouco ANTES do início
+# do passo; sem a folga, um arquivo recém-escrito passava por sobra de run antigo.
+CLOCK_SLACK_S = 0.1
+
+
 def _fresh(path: Path, since: float) -> Path | None:
     """O arquivo só vale se existir e tiver sido escrito neste passo (mtime >= início)."""
-    return path if path.exists() and path.stat().st_mtime >= since else None
+    return path if path.exists() and path.stat().st_mtime >= since - CLOCK_SLACK_S else None
 
 
 def scan_ct(scope: object, stamp: str, timeout_s: int, provider: str = "tcgcsv") -> tuple[str, str, float, Path | None]:
@@ -506,14 +511,14 @@ def scan_comc(scope: object, stamp: str, timeout_s: int) -> tuple[str, str, floa
     scanned_eras = {era for era, _ in era_groups}
     outs = [p for p in latest_comc_outputs(repo)
             if any(f"comc_deals_{e}_latest" in p.name for e in scanned_eras)
-            and p.stat().st_mtime >= t_start]
+            and _fresh(p, t_start)]
     if overall == "ok" and len(uncovered) == len(era_groups):
         return "sem cobertura", "; ".join(details), total_dur, []
     if overall == "ok" and not outs:
         summaries = comc_run_summaries(repo)
         fresh_zero = all(
             summaries.get(era, {}).get("count") == 0
-            and (repo / "results" / f"comc_deals_{era}_latest.json").stat().st_mtime >= t_start
+            and _fresh(repo / "results" / f"comc_deals_{era}_latest.json", t_start)
             for era in scanned_eras)
         if fresh_zero:
             overall = "ok (0 deals)"
@@ -586,7 +591,7 @@ def scan_liga(scope: object, stamp: str, timeout_s: int, collect: bool = False,
                 "(src/collect_liga_live.py --sets ... --no-report) ou use "
                 "--collect-liga, e re-rode")
         return ("indisponível", f"{base}; {collect_note}" if collect_note else base, 0.0, None)
-    if csv_real.stat().st_mtime < started:
+    if not _fresh(csv_real, started):
         return "falhou", "coleta não produziu CSV novo", 0.0, None
     stale = _staleness_warning(csv_real.stat().st_mtime)
     wanted = [] if is_full(scope) else to_liga_names(scope)
@@ -607,7 +612,7 @@ def scan_liga(scope: object, stamp: str, timeout_s: int, collect: bool = False,
             detail = f"{extra}; {detail}" if detail else extra
     reports = sorted((repo / "reports").glob("report_*.json"),
                      key=lambda p: p.stat().st_mtime)
-    out = reports[-1] if status in ("ok", "parcial") and reports and reports[-1].stat().st_mtime >= started else None
+    out = reports[-1] if status in ("ok", "parcial") and reports and _fresh(reports[-1], started) else None
     if out:  # sidecar marcando que ESTE report veio de CSV real (não mock)
         (OUT_DIR / "liga_trusted.json").write_text(
             json.dumps({"report": str(out), "stamp": stamp}), encoding="utf-8")

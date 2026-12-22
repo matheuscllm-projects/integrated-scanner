@@ -401,6 +401,16 @@ def _comc_repo(tmp_path, monkeypatch, per_era):
     return seen
 
 
+def test_file_time_a_tick_before_the_step_is_still_fresh(tmp_path):
+    """Windows grava a hora do arquivo em passos de ~16 ms; sobra de run antigo segue recusada."""
+    import os
+    f = tmp_path / "x.json"
+    f.write_text("{}", encoding="utf-8")
+    os.utime(f, (1000.0, 1000.0))
+    assert run_integrated._fresh(f, 1000.016) == f
+    assert run_integrated._fresh(f, 1001.0) is None
+
+
 def test_comc_skipped_set_is_not_ok(tmp_path, monkeypatch):
     _comc_repo(tmp_path, monkeypatch, {"recent": ("ok", {"sets_wrong_path": 1}, {}, "")})
     status, detail, *_ = run_integrated.scan_comc(resolve_scope("SIT"), "t", 600)
