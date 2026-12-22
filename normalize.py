@@ -632,6 +632,26 @@ COMC_TRUST_CONFIDENCE = 0.90
 COMC_EXTREME_DISCOUNT_PCT = 60
 
 
+COMC_UNCHECKED = "sem comparação com vendas reais: a referência é só o preço do TCGplayer"
+
+
+def _comc_plain(reasons: str) -> str:
+    """Sinais de preço do COMC 0.6 em palavras comuns; o resto passa como veio."""
+    for code, text in (("market÷médio", "a referência passa de 1,4× o preço médio dos anúncios"),
+                       ("market÷menor-anúncio", "a referência passa de 2× o menor anúncio")):
+        reasons = re.sub(re.escape(code) + r"\(([\d.,]+)\)", rf"preço a validar: {text} no TCGplayer (US$ \1)", reasons)
+    return reasons
+
+
+def _comc_price_notes(deal: Deal, row: dict[str, Any]) -> None:
+    """Avisos do COMC 0.6 que não mudam o balde (coluna ausente = versão anterior)."""
+    if _clean_str(row.get("raw_check")) in ("missing", "error"):
+        deal.notas.append(COMC_UNCHECKED)
+    low = _num(row.get("tcg_low"))
+    if 0 < low <= deal.compra_usd:
+        deal.notas.append(f"no TCGplayer já há anúncio por US$ {low:.2f}, de qualquer condição")
+
+
 def _comc_quality(deal: Deal, row: dict[str, Any]) -> None:
     """Leva para o integrado o que o COMC já sabe da linha: tipo (solta NM / LP / slab),
     fonte da referência e motivos de MATCH_REVIEW."""
@@ -648,7 +668,7 @@ def _comc_quality(deal: Deal, row: dict[str, Any]) -> None:
             deal.review_reasons.append(f"TCGplayer sem preço market (usado: {field_used})")
     if _clean_str(row.get("status")) not in ("", "OK"):
         deal.review_reasons.append("COMC pede revisão: "
-                                   + (_clean_str(row.get("review_reasons")) or _clean_str(row.get("status"))))
+                                   + (_comc_plain(_clean_str(row.get("review_reasons"))) or _clean_str(row.get("status"))))
     conf = row.get("confidence")
     if conf is not None and _num(conf) < COMC_TRUST_CONFIDENCE:
         deal.review_reasons.append(f"casamento carta×referência com confiança {_num(conf):.2f}")
@@ -704,6 +724,7 @@ def comc_row_to_deal(row: dict[str, Any], fx_global: float) -> Deal:
     deal.price_source = _clean_str(row.get("ref_source"))
     deal.scanned_at = _clean_str(row.get("scanned_at"))
     _comc_quality(deal, row)
+    _comc_price_notes(deal, row)
     if cond and str(cond) != "nan":
         deal.notas.append(f"condição {cond}")
     conf = _num(_col(row, "confidence"))

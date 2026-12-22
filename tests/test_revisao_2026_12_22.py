@@ -91,7 +91,7 @@ def test_comc_real_row_builder_matches_reader():
     product = types.SimpleNamespace(name="Umbreon ex - 161/131", number="161/131", rarity="SIR",
                                     set_name="SV: Prismatic Evolutions",
                                     url="https://www.tcgplayer.com/product/1")
-    row = CDeal(listing=listing, product=product, price=None, tcg_reference=40.0,
+    row = CDeal(listing=listing, product=product, price=types.SimpleNamespace(low=30.0, mid=41.0), tcg_reference=40.0,
                 price_field_used="market", sub_type_used="Holofoil", margin=0.5,
                 match_confidence=0.97, match_reason="x").as_row()
     d = comc_row_to_deal(row, 5.0)
